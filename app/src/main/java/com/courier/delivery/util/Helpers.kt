@@ -60,18 +60,21 @@ object GeocoderHelper {
 
     fun getAreaFromPostal(postalCode: String): String? {
         return try {
-            val query = URLEncoder.encode(postalCode, "UTF-8")
-            val url = URL("https://nominatim.openstreetmap.org/search?postalcode=$query&country=Greece&format=json&limit=1")
+            val query = URLEncoder.encode("$postalCode Greece", "UTF-8")
+            val url = URL("https://nominatim.openstreetmap.org/search?q=$query&format=json&limit=1&addressdetails=1")
             val connection = url.openConnection() as HttpURLConnection
             connection.setRequestProperty("User-Agent", "EuRoute/1.0 (courier app)")
-            connection.connectTimeout = 6000
-            connection.readTimeout = 6000
+            connection.connectTimeout = 5000
+            connection.readTimeout = 5000
             val response = connection.inputStream.bufferedReader().readText()
             val json = JSONArray(response)
             if (json.length() > 0) {
-                val obj = json.getJSONObject(0)
-                obj.optString("display_name", "").split(",").getOrNull(1)?.trim()
-                    ?: obj.optString("address", "")
+                val address = json.getJSONObject(0).optJSONObject("address")
+                address?.optString("suburb")?.takeIf { it.isNotBlank() }
+                    ?: address?.optString("city")?.takeIf { it.isNotBlank() }
+                    ?: address?.optString("town")?.takeIf { it.isNotBlank() }
+                    ?: address?.optString("village")?.takeIf { it.isNotBlank() }
+                    ?: address?.optString("municipality")
             } else null
         } catch (e: Exception) {
             null
@@ -81,23 +84,22 @@ object GeocoderHelper {
     fun suggestStreets(prefix: String, postal: String): List<String> {
         if (prefix.length < 2) return emptyList()
         return try {
-            val query = URLEncoder.encode("$prefix, $postal, Greece", "UTF-8")
-            val url = URL("https://nominatim.openstreetmap.org/search?q=$query&format=json&limit=5&addressdetails=1")
+            val query = URLEncoder.encode("$prefix $postal Greece", "UTF-8")
+            val url = URL("https://nominatim.openstreetmap.org/search?q=$query&format=json&limit=8&addressdetails=1")
             val connection = url.openConnection() as HttpURLConnection
             connection.setRequestProperty("User-Agent", "EuRoute/1.0 (courier app)")
-            connection.connectTimeout = 6000
-            connection.readTimeout = 6000
+            connection.connectTimeout = 5000
+            connection.readTimeout = 5000
             val response = connection.inputStream.bufferedReader().readText()
             val json = JSONArray(response)
             val suggestions = mutableListOf<String>()
             for (i in 0 until json.length()) {
-                val obj = json.getJSONObject(i)
-                val road = obj.optJSONObject("address")?.optString("road")
-                if (!road.isNullOrBlank() && road.startsWith(prefix, ignoreCase = true)) {
+                val road = json.getJSONObject(i).optJSONObject("address")?.optString("road")
+                if (!road.isNullOrBlank() && road.contains(prefix, ignoreCase = true)) {
                     suggestions.add(road)
                 }
             }
-            suggestions.distinct().take(5)
+            suggestions.distinct().take(6)
         } catch (e: Exception) {
             emptyList()
         }

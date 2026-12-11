@@ -38,11 +38,16 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
         viewModel.load(context)
     }
 
+    var showPreview by remember { mutableStateOf(false) }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("EuRoute – Ενεργές Παραγγελίες") },
                 actions = {
+                    TextButton(onClick = { showPreview = true }) {
+                        Text("Προεπισκόπηση")
+                    }
                     TextButton(onClick = { showOptimize = true }) {
                         Text("Βελτιστοποίηση")
                     }
@@ -79,6 +84,24 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
             onAdd = { order ->
                 viewModel.addOrder(order, context)
                 showAddDialog = false
+            }
+        )
+    }
+
+    if (showPreview) {
+        AlertDialog(
+            onDismissRequest = { showPreview = false },
+            title = { Text("Προεπισκόπηση Δρομολογίου") },
+            text = {
+                Column {
+                    viewModel.orders.forEachIndexed { index, order ->
+                        Text("${index + 1}. ${order.customerName} – ${order.address} (${order.distanceToNext.toInt()} μ)")
+                    }
+                    if (viewModel.orders.isEmpty()) Text("Δεν υπάρχουν παραγγελίες")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPreview = false }) { Text("Κλείσιμο") }
             }
         )
     }
@@ -204,7 +227,16 @@ fun OrderItem(
                     Column(Modifier.weight(1f)) {
                         Text(order.customerName, style = MaterialTheme.typography.titleMedium)
                         Text("${order.address}, ${order.area} ${order.postalCode}")
-                        Text("Τύπος: ${if (order.type == OrderType.DELIVERY) "Παράδοση" else "Παραλαβή"}")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = if (order.type == OrderType.DELIVERY) Icons.Default.LocalShipping else Icons.Default.Inventory,
+                                contentDescription = null,
+                                tint = color,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (order.type == OrderType.DELIVERY) "Παράδοση" else "Παραλαβή")
+                        }
                         val distText = if (order.distanceToNext > 0) "${order.distanceToNext.toInt()} μ" else "—"
                         Text("Απόσταση: $distText", style = MaterialTheme.typography.bodyMedium)
                     }

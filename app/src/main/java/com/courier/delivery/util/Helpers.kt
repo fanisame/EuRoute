@@ -57,31 +57,73 @@ object GeocoderHelper {
             null
         }
     }
-}
 
-object NavigationHelper {
-    fun openGoogleMaps(context: Context, address: String, lat: Double? = null, lon: Double? = null) {
-        val q = if (lat != null && lon != null) "$lat,$lon" else Uri.encode(address)
-        val uri = Uri.parse("google.navigation:q=$q&mode=d")
-        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-            setPackage("com.google.android.apps.maps")
-        }
-        if (intent.resolveActivity(context.packageManager) != null) {
-            context.startActivity(intent)
-        } else {
-            Toast.makeText(context, "Google Maps δεν είναι εγκατεστημένο", Toast.LENGTH_SHORT).show()
+    fun getAreaFromPostal(postalCode: String): String? {
+        return try {
+            val query = URLEncoder.encode(postalCode, "UTF-8")
+            val url = URL("https://nominatim.openstreetmap.org/search?postalcode=$query&country=Greece&format=json&limit=1")
+            val connection = url.openConnection() as HttpURLConnection
+            connection.setRequestProperty("User-Agent", "EuRoute/1.0 (courier app)")
+            connection.connectTimeout = 6000
+            connection.readTimeout = 6000
+            val response = connection.inputStream.bufferedReader().readText()
+            val json = JSONArray(response)
+            if (json.length() > 0) {
+                val obj = json.getJSONObject(0)
+                obj.optString("display_name", "").split(",").getOrNull(1)?.trim()
+                    ?: obj.optString("address", "")
+            } else null
+        } catch (e: Exception) {
+            null
         }
     }
 
-    fun openWaze(context: Context, address: String, lat: Double? = null, lon: Double? = null) {
-        val q = if (lat != null && lon != null) "$lat,$lon" else Uri.encode(address)
-        val uri = Uri.parse("https://waze.com/ul?q=$q&navigate=yes")
-        val intent = Intent(Intent.ACTION_VIEW, uri)
-        if (intent.resolveActivity(context.packageManager) != null) {
-            context.startActivity(intent)
-        } else {
-            Toast.makeText(context, "Waze δεν είναι εγκατεστημένο", Toast.LENGTH_SHORT).show()
+    fun suggestStreets(prefix: String, postal: String): List<String> {
+        if (prefix.length < 2) return emptyList()
+        return try {
+            val query = URLEncoder.encode("$prefix, $postal, Greece", "UTF-8")
+            val url = URL("https://nominatim.openstreetmap.org/search?q=$query&format=json&limit=5&addressdetails=1")
+            val connection = url.openConnection() as HttpURLConnection
+            connection.setRequestProperty("User-Agent", "EuRoute/1.0 (courier app)")
+            connection.connectTimeout = 6000
+            connection.readTimeout = 6000
+            val response = connection.inputStream.bufferedReader().readText()
+            val json = JSONArray(response)
+            val suggestions = mutableListOf<String>()
+            for (i in 0 until json.length()) {
+                val obj = json.getJSONObject(i)
+                val road = obj.optJSONObject("address")?.optString("road")
+                if (!road.isNullOrBlank() && road.startsWith(prefix, ignoreCase = true)) {
+                    suggestions.add(road)
+                }
+            }
+            suggestions.distinct().take(5)
+        } catch (e: Exception) {
+            emptyList()
         }
+    }
+}
+
+object NavigationHelper {
+    fun openNavigation(context: Context, address: String, lat: Double? = null, lon: Double? = null) {
+        val q = if (lat != null && lon != null) "$lat,$lon" else Uri.encode(address)
+        // Generic geo intent that most maps apps understand
+        val uri = Uri.parse("geo:0,0?q=$q")
+        val intent = Intent(Intent.ACTION_VIEW, uri)
+        val chooser = Intent.createChooser(intent, "Επιλογή εφαρμογής πλοήγησης")
+        try {
+            context.startActivity(chooser)
+        } catch (e: Exception) {
+            Toast.makeText(context, "Δεν βρέθηκε εφαρμογή χαρτών", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun openGoogleMaps(context: Context, address: String, lat: Double? = null, lon: Double? = null) {
+        openNavigation(context, address, lat, lon)
+    }
+
+    fun openWaze(context: Context, address: String, lat: Double? = null, lon: Double? = null) {
+        openNavigation(context, address, lat, lon)
     }
 
     fun callPhone(context: Context, phone: String) {

@@ -210,7 +210,22 @@ fun AddOrderDialog(onDismiss: () -> Unit, onAdd: (Order) -> Unit) {
     var lat by remember { mutableStateOf("") }
     var lon by remember { mutableStateOf("") }
     var isGeocoding by remember { mutableStateOf(false) }
+    var streetSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
     val scope = rememberCoroutineScope()
+
+    // Auto-fill area when postal code is 5 digits
+    LaunchedEffect(postal) {
+        if (postal.length == 5 && postal.all { it.isDigit() }) {
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    GeocoderHelper.getAreaFromPostal(postal)
+                }
+                if (result != null && area.isBlank()) {
+                    area = result
+                }
+            }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -219,8 +234,39 @@ fun AddOrderDialog(onDismiss: () -> Unit, onAdd: (Order) -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Όνομα") }, singleLine = true)
                 OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Τηλέφωνο") }, singleLine = true)
-                OutlinedTextField(value = postal, onValueChange = { postal = it }, label = { Text("ΤΚ") }, singleLine = true)
-                OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Διεύθυνση") }, singleLine = true)
+                OutlinedTextField(
+                    value = postal,
+                    onValueChange = { postal = it },
+                    label = { Text("ΤΚ") },
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = { newValue ->
+                        address = newValue
+                        if (newValue.length >= 2 && postal.isNotBlank()) {
+                            scope.launch {
+                                val suggestions = withContext(Dispatchers.IO) {
+                                    GeocoderHelper.suggestStreets(newValue, postal)
+                                }
+                                streetSuggestions = suggestions
+                            }
+                        } else {
+                            streetSuggestions = emptyList()
+                        }
+                    },
+                    label = { Text("Διεύθυνση / Οδός") },
+                    singleLine = true
+                )
+                // Street suggestions
+                streetSuggestions.forEach { suggestion ->
+                    TextButton(onClick = {
+                        address = suggestion
+                        streetSuggestions = emptyList()
+                    }) {
+                        Text(suggestion)
+                    }
+                }
                 OutlinedTextField(value = area, onValueChange = { area = it }, label = { Text("Περιοχή") }, singleLine = true)
 
                 Row(verticalAlignment = Alignment.CenterVertically) {

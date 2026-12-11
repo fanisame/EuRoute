@@ -105,25 +105,30 @@ object GeocoderHelper {
 }
 
 object NavigationHelper {
-    fun openNavigation(context: Context, address: String, lat: Double? = null, lon: Double? = null) {
+    fun openGoogleMaps(context: Context, address: String, lat: Double? = null, lon: Double? = null) {
         val q = if (lat != null && lon != null) "$lat,$lon" else Uri.encode(address)
-        // Generic geo intent that most maps apps understand
-        val uri = Uri.parse("geo:0,0?q=$q")
-        val intent = Intent(Intent.ACTION_VIEW, uri)
-        val chooser = Intent.createChooser(intent, "Επιλογή εφαρμογής πλοήγησης")
-        try {
-            context.startActivity(chooser)
-        } catch (e: Exception) {
-            Toast.makeText(context, "Δεν βρέθηκε εφαρμογή χαρτών", Toast.LENGTH_SHORT).show()
+        val uri = Uri.parse("google.navigation:q=$q&mode=d")
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            setPackage("com.google.android.apps.maps")
+        }
+        if (intent.resolveActivity(context.packageManager) != null) {
+            context.startActivity(intent)
+        } else {
+            Toast.makeText(context, "Google Maps δεν είναι εγκατεστημένο", Toast.LENGTH_SHORT).show()
         }
     }
 
-    fun openGoogleMaps(context: Context, address: String, lat: Double? = null, lon: Double? = null) {
-        openNavigation(context, address, lat, lon)
-    }
-
     fun openWaze(context: Context, address: String, lat: Double? = null, lon: Double? = null) {
-        openNavigation(context, address, lat, lon)
+        val q = if (lat != null && lon != null) "$lat,$lon" else Uri.encode(address)
+        val uri = Uri.parse("https://waze.com/ul?q=$q&navigate=yes")
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            setPackage("com.waze")
+        }
+        if (intent.resolveActivity(context.packageManager) != null) {
+            context.startActivity(intent)
+        } else {
+            Toast.makeText(context, "Waze δεν είναι εγκατεστημένο", Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun callPhone(context: Context, phone: String) {

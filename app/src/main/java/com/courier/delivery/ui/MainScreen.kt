@@ -130,13 +130,14 @@ fun OrderItem(
     onNavigate: () -> Unit
 ) {
     val color = if (order.type == OrderType.DELIVERY) Color(0xFF1976D2) else Color(0xFFFF9800)
+    var showConfirm by remember { mutableStateOf(false) }
 
     val dismissState = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
             when (value) {
                 SwipeToDismissBoxValue.StartToEnd -> {
-                    onDelivered()
-                    true
+                    showConfirm = true
+                    false // don't dismiss yet
                 }
                 SwipeToDismissBoxValue.EndToStart -> {
                     onCall()
@@ -146,6 +147,23 @@ fun OrderItem(
             }
         }
     )
+
+    if (showConfirm) {
+        AlertDialog(
+            onDismissRequest = { showConfirm = false },
+            title = { Text("Ολοκλήρωση") },
+            text = { Text("Να ολοκληρωθεί η παραγγελία του/της ${order.customerName};") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDelivered()
+                    showConfirm = false
+                }) { Text("Ναι") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirm = false }) { Text("Όχι") }
+            }
+        )
+    }
 
     SwipeToDismissBox(
         state = dismissState,

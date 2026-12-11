@@ -1,0 +1,155 @@
+package com.courier.delivery.util
+
+import android.content.Context
+import android.content.Intent
+import android.location.Location
+import android.location.LocationManager
+import android.net.Uri
+import android.widget.Toast
+import com.courier.delivery.model.Order
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import kotlin.math.*
+
+object LocationHelper {
+    fun getLastKnownLocation(context: Context): Location? {
+        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        return try {
+            locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                ?: locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+        } catch (e: SecurityException) {
+            null
+        }
+    }
+
+    fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Float {
+        val R = 6371000.0 // Earth radius in meters
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val a = sin(dLat / 2).pow(2.0) + cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2).pow(2.0)
+        val c = 2 * atan2(sqrt(a), sqrt(1 - a))
+        return (R * c).toFloat()
+    }
+}
+
+object GeocoderHelper {
+    fun geocode(address: String): Pair<Double, Double>? {
+        return try {
+            val query = URLEncoder.encode("$address, Greece", "UTF-8")
+            val url = URL("https://nominatim.openstreetmap.org/search?q=$query&format=json&limit=1")
+            val connection = url.openConnection() as HttpURLConnection
+            connection.setRequestProperty("User-Agent", "EuRoute/1.0 (courier app)")
+            connection.connectTimeout = 8000
+            connection.readTimeout = 8000
+            val response = connection.inputStream.bufferedReader().readText()
+            val json = JSONArray(response)
+            if (json.length() > 0) {
+                val obj = json.getJSONObject(0)
+                val lat = obj.getDouble("lat")
+                val lon = obj.getDouble("lon")
+                Pair(lat, lon)
+            } else null
+        } catch (e: Exception) {
+            null
+        }
+    }
+}
+
+object NavigationHelper {
+    fun openGoogleMaps(context: Context, address: String, lat: Double? = null, lon: Double? = null) {
+        val q = if (lat != null && lon != null) "$lat,$lon" else Uri.encode(address)
+        val uri = Uri.parse("google.navigation:q=$q&mode=d")
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            setPackage("com.google.android.apps.maps")
+        }
+        if (intent.resolveActivity(context.packageManager) != null) {
+            context.startActivity(intent)
+        } else {
+            Toast.makeText(context, "Google Maps δεν είναι εγκατεστημένο", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun openWaze(context: Context, address: String, lat: Double? = null, lon: Double? = null) {
+        val q = if (lat != null && lon != null) "$lat,$lon" else Uri.encode(address)
+        val uri = Uri.parse("https://waze.com/ul?q=$q&navigate=yes")
+        val intent = Intent(Intent.ACTION_VIEW, uri)
+        if (intent.resolveActivity(context.packageManager) != null) {
+            context.startActivity(intent)
+        } else {
+            Toast.makeText(context, "Waze δεν είναι εγκατεστημένο", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun callPhone(context: Context, phone: String) {
+        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))
+        context.startActivity(intent)
+    }
+}
+
+object PersistenceHelper {
+    private const val PREFS_NAME = "euroute_orders"
+    private const val KEY_ORDERS = "orders"
+    private val gson = Gson()
+
+    fun saveOrders(context: Context, orders: List<Order>) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val json = gson.toJson(orders)
+        prefs.edit().putString(KEY_ORDERS, json).apply()
+    }
+
+    fun loadOrders(context: Context): List<Order> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val json = prefs.getString(KEY_ORDERS, null) ?: return emptyList()
+        val type = object : TypeToken<List<Order>>() {}.type
+        return gson.fromJson(json, type) ?: emptyList()
+    }
+}
+
+object Optimizer {
+    fun optimize(orders: List<Order>, currentLat: Double, currentLon: Double): List<Order> {
+        if (orders.isEmpty()) return orders
+        val remaining = orders.filter { it.latitude != null && it.longitude != null }.toMutableList()
+        val withoutCoords = orders.filter { it.latitude == null || it.longitude == null }
+        val optimized = mutableListOf<Order>()
+
+        var curLat = currentLat
+        var curLon = currentLon
+
+        while (remaining.isNotEmpty()) {
+            val nearest = remaining.minByOrNull { order ->
+                LocationHelper.haversineMeters(curLat, curLon, order.latitude!!, order.longitude!!)
+            } ?: remaining.first()
+            optimized.add(nearest)
+            remaining.remove(nearest)
+            curLat = nearest.latitude!!
+            curLon = nearest.longitude!!
+        }
+        optimized.addAll(withoutCoords)
+        return optimized
+    }
+
+    fun updateDistances(orders: List<Order>, currentLat: Double?, currentLon: Double?): List<Order> {
+        if (orders.isEmpty()) return orders
+        val result = orders.toMutableList()
+        for (i in result.indices) {
+            val order = result[i]
+            val dist = when {
+                i == 0 && currentLat != null && currentLon != null && order.latitude != null && order.longitude != null ->
+                    LocationHelper.haversineMeters(currentLat, currentLon, order.latitude, order.longitude)
+                i > 0 && result[i - 1].latitude != null && result[i - 1].longitude != null &&
+                        order.latitude != null && order.longitude != null ->
+                    LocationHelper.haversineMeters(
+                        result[i - 1].latitude!!, result[i - 1].longitude!!,
+                        order.latitude, order.longitude
+                    )
+                else -> 0f
+            }
+            result[i] = order.copy(distanceToNext = dist)
+        }
+        return result
+    }
+}

@@ -7,8 +7,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -227,11 +229,16 @@ fun OrderItem(
                     Column(Modifier.weight(1f)) {
                         Text(order.customerName, style = MaterialTheme.typography.titleMedium)
                         Text("${order.address}, ${order.area} ${order.postalCode}")
-                        Text(
-                            text = if (order.type == OrderType.DELIVERY) "Παράδοση" else "Παραλαβή",
-                            color = color,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = if (order.type == OrderType.DELIVERY) Icons.Default.Send else Icons.Default.AddCircle,
+                                contentDescription = null,
+                                tint = color,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (order.type == OrderType.DELIVERY) "Παράδοση" else "Παραλαβή")
+                        }
                         val distText = if (order.distanceToNext > 0) "${order.distanceToNext.toInt()} μ" else "—"
                         Text("Απόσταση: $distText", style = MaterialTheme.typography.bodyMedium)
                     }

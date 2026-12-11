@@ -107,7 +107,13 @@ object GeocoderHelper {
 }
 
 object NavigationHelper {
-    fun openGoogleMaps(context: Context, address: String, lat: Double? = null, lon: Double? = null) {
+    fun openGoogleMaps(
+        context: Context,
+        address: String,
+        lat: Double? = null,
+        lon: Double? = null,
+        notInstalledMsg: String = "Google Maps is not installed"
+    ) {
         val q = if (lat != null && lon != null) "$lat,$lon" else Uri.encode(address)
         val uri = Uri.parse("google.navigation:q=$q&mode=d")
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
@@ -116,11 +122,17 @@ object NavigationHelper {
         if (intent.resolveActivity(context.packageManager) != null) {
             context.startActivity(intent)
         } else {
-            Toast.makeText(context, "Google Maps δεν είναι εγκατεστημένο", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, notInstalledMsg, Toast.LENGTH_SHORT).show()
         }
     }
 
-    fun openWaze(context: Context, address: String, lat: Double? = null, lon: Double? = null) {
+    fun openWaze(
+        context: Context,
+        address: String,
+        lat: Double? = null,
+        lon: Double? = null,
+        notInstalledMsg: String = "Waze is not installed"
+    ) {
         val q = if (lat != null && lon != null) "$lat,$lon" else Uri.encode(address)
         val uri = Uri.parse("https://waze.com/ul?q=$q&navigate=yes")
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
@@ -129,11 +141,12 @@ object NavigationHelper {
         if (intent.resolveActivity(context.packageManager) != null) {
             context.startActivity(intent)
         } else {
-            Toast.makeText(context, "Waze δεν είναι εγκατεστημένο", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, notInstalledMsg, Toast.LENGTH_SHORT).show()
         }
     }
 
     fun callPhone(context: Context, phone: String) {
+        if (phone.isBlank()) return
         val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))
         context.startActivity(intent)
     }
@@ -142,6 +155,9 @@ object NavigationHelper {
 object PersistenceHelper {
     private const val PREFS_NAME = "euroute_orders"
     private const val KEY_ORDERS = "orders"
+    private const val KEY_LANG = "lang"
+    private const val KEY_DONE_COUNT = "done_count"
+    private const val KEY_DONE_DATE = "done_date"
     private val gson = Gson()
 
     fun saveOrders(context: Context, orders: List<Order>) {
@@ -155,6 +171,27 @@ object PersistenceHelper {
         val json = prefs.getString(KEY_ORDERS, null) ?: return emptyList()
         val type = object : TypeToken<List<Order>>() {}.type
         return gson.fromJson(json, type) ?: emptyList()
+    }
+
+    fun saveLang(context: Context, code: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString(KEY_LANG, code).apply()
+    }
+
+    fun loadLang(context: Context): String? =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_LANG, null)
+
+    // Completed-stops counter, resets automatically every new day
+    fun saveCompleted(context: Context, count: Int) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putInt(KEY_DONE_COUNT, count)
+            .putString(KEY_DONE_DATE, java.time.LocalDate.now().toString())
+            .apply()
+    }
+
+    fun loadCompleted(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val date = prefs.getString(KEY_DONE_DATE, null)
+        return if (date == java.time.LocalDate.now().toString()) prefs.getInt(KEY_DONE_COUNT, 0) else 0
     }
 }
 

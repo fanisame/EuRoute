@@ -131,24 +131,26 @@ fun OrderItem(
 ) {
     val color = if (order.type == OrderType.DELIVERY) Color(0xFF1976D2) else Color(0xFFFF9800)
 
-    SwipeToDismissBox(
-        state = rememberSwipeToDismissBoxState(
-            confirmValueChange = { value ->
-                when (value) {
-                    SwipeToDismissBoxValue.StartToEnd -> {
-                        onDelivered()
-                        true
-                    }
-                    SwipeToDismissBoxValue.EndToStart -> {
-                        onCall()
-                        false
-                    }
-                    else -> false
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            when (value) {
+                SwipeToDismissBoxValue.StartToEnd -> {
+                    onDelivered()
+                    true
                 }
+                SwipeToDismissBoxValue.EndToStart -> {
+                    onCall()
+                    false
+                }
+                else -> false
             }
-        ),
-        backgroundContent = { state ->
-            val direction = state.dismissDirection
+        }
+    )
+
+    SwipeToDismissBox(
+        state = dismissState,
+        backgroundContent = {
+            val direction = dismissState.dismissDirection
             val bgColor = when (direction) {
                 SwipeToDismissBoxValue.StartToEnd -> Color.Green
                 SwipeToDismissBoxValue.EndToStart -> Color.Blue

@@ -229,7 +229,7 @@ fun OrderItem(
                         Text("${order.address}, ${order.area} ${order.postalCode}")
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = if (order.type == OrderType.DELIVERY) Icons.Default.LocalShipping else Icons.Default.Inventory,
+                                imageVector = if (order.type == OrderType.DELIVERY) Icons.Default.DirectionsCar else Icons.Default.ShoppingCart,
                                 contentDescription = null,
                                 tint = color,
                                 modifier = Modifier.size(20.dp)

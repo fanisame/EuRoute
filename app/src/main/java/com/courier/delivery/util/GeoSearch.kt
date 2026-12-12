@@ -1,0 +1,79 @@
+package com.courier.delivery.util
+
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+data class GeoCandidate(
+    val lat: Double,
+    val lon: Double,
+    val label: String,
+    val distanceMeters: Float?
+)
+
+fun geoQuery(address: String, area: String, postal: String): String {
+    val place = "$area $postal".trim()
+    return listOf(address.trim(), place).filter { it.isNotBlank() }.joinToString(", ") + ", Greece"
+}
+
+/**
+ * Geocoding that keeps ALL plausible matches (several streets can share a name and a ΤΚ).
+ * With a reference position the results are sorted by distance from it.
+ */
+object GeoSearch {
+    fun candidates(query: String, nearLat: Double?, nearLon: Double?): List<GeoCandidate> {
+        return try {
+            val sb = StringBuilder("https://nominatim.openstreetmap.org/search?q=")
+            sb.append(URLEncoder.encode(query, "UTF-8"))
+            sb.append("&format=json&limit=6&addressdetails=1&countrycodes=gr")
+            if (nearLat != null && nearLon != null) {
+                sb.append("&viewbox=")
+                    .append(nearLon - 0.3).append(',').append(nearLat + 0.2).append(',')
+                    .append(nearLon + 0.3).append(',').append(nearLat - 0.2)
+                    .append("&bounded=0")
+            }
+            val connection = URL(sb.toString()).openConnection() as HttpURLConnection
+            connection.setRequestProperty("User-Agent", "EuRoute/2.1 (courier app)")
+            connection.connectTimeout = 8000
+            connection.readTimeout = 8000
+            val json = JSONArray(connection.inputStream.bufferedReader().readText())
+            val list = mutableListOf<GeoCandidate>()
+            for (i in 0 until json.length()) {
+                val obj = json.getJSONObject(i)
+                val lat = obj.getDouble("lat")
+                val lon = obj.getDouble("lon")
+                // skip near-duplicates (same place found twice)
+                if (list.any { LocationHelper.haversineMeters(it.lat, it.lon, lat, lon) < 150f }) continue
+                val a = obj.optJSONObject("address")
+                val road = a?.optString("road").orEmpty()
+                val house = a?.optString("house_number").orEmpty()
+                val district = a?.optString("suburb").orEmpty()
+                    .ifBlank { a?.optString("neighbourhood").orEmpty() }
+                    .ifBlank { a?.optString("city_district").orEmpty() }
+                val city = a?.optString("city").orEmpty()
+                    .ifBlank { a?.optString("town").orEmpty() }
+                    .ifBlank { a?.optString("village").orEmpty() }
+                val postcode = a?.optString("postcode").orEmpty()
+                val label = listOf("$road $house".trim(), district, city, postcode)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+                    .ifBlank { obj.optString("display_name").take(70) }
+                val dist = if (nearLat != null && nearLon != null) {
+                    LocationHelper.haversineMeters(nearLat, nearLon, lat, lon)
+                } else null
+                list.add(GeoCandidate(lat, lon, label, dist))
+            }
+            if (nearLat != null && nearLon != null) list.sortedBy { it.distanceMeters } else list
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    /** True when the matches are really different places (more than 400 m apart). */
+    fun isAmbiguous(list: List<GeoCandidate>): Boolean {
+        if (list.size < 2) return false
+        val first = list[0]
+        return list.drop(1).any { LocationHelper.haversineMeters(first.lat, first.lon, it.lat, it.lon) > 400f }
+    }
+}

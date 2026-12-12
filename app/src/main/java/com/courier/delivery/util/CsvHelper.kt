@@ -16,10 +16,10 @@ object CsvHelper {
     private const val DELIM = ';'
 
     // Default column order when the file has no recognisable header
-    private val DEFAULT_ORDER = listOf("name", "phone", "postal", "address", "area", "type", "lat", "lon")
-    private val EXPORT_HEADER = listOf("name", "phone", "postal_code", "address", "area", "type", "latitude", "longitude")
+    private val DEFAULT_ORDER = listOf("name", "phone", "postal", "address", "area", "type", "lat", "lon", "info", "tfrom", "tto")
+    private val EXPORT_HEADER = listOf("name", "phone", "postal_code", "address", "area", "type", "latitude", "longitude", "info", "time_from", "time_to")
 
-    private val SYNONYMS: Map<String, Set<String>> = mapOf(
+    private val RAW_SYNONYMS: Map<String, Set<String>> = mapOf(
         "name" to setOf("name", "customer", "customername", "ονομα", "πελατης", "επωνυμο", "ονοματεπωνυμο"),
         "phone" to setOf("phone", "tel", "telephone", "mobile", "τηλεφωνο", "τηλ", "κινητο"),
         "postal" to setOf("postal", "postalcode", "zip", "zipcode", "tk", "τκ", "ταχυδρομικοσ", "ταχυδρομικοσκωδικασ"),
@@ -27,8 +27,16 @@ object CsvHelper {
         "area" to setOf("area", "city", "region", "περιοχη", "πολη"),
         "type" to setOf("type", "τυποσ", "τυπος", "ειδοσ", "ειδος"),
         "lat" to setOf("lat", "latitude", "πλατοσ", "πλατος"),
-        "lon" to setOf("lon", "lng", "long", "longitude", "μηκοσ", "μηκος")
+        "lon" to setOf("lon", "lng", "long", "longitude", "μηκοσ", "μηκος"),
+        "info" to setOf("info", "notes", "note", "comment", "comments", "πληροφοριεσ", "σημειωσεισ", "σημειωσεις", "οροφοσ", "οροφος", "σχολια", "παρατηρησεισ", "παρατηρησεις"),
+        "tfrom" to setOf("timefrom", "from", "after", "απο", "αποωρα", "μετα", "ωρααπο"),
+        "tto" to setOf("timeto", "to", "until", "before", "εωσ", "εωσωρα", "μεχρι", "ωραεωσ")
     )
+
+    // Normalise the synonyms the same way as the file headers (accents off, final sigma = sigma)
+    private val SYNONYMS: Map<String, Set<String>> by lazy {
+        RAW_SYNONYMS.mapValues { entry -> entry.value.map { normalize(it) }.toSet() }
+    }
 
     fun decode(bytes: ByteArray): String {
         val decoder = Charsets.UTF_8.newDecoder()
@@ -54,7 +62,10 @@ object CsvHelper {
                 o.area,
                 if (o.type == OrderType.DELIVERY) "DELIVERY" else "PICKUP",
                 o.latitude?.toString() ?: "",
-                o.longitude?.toString() ?: ""
+                o.longitude?.toString() ?: "",
+                o.info.orEmpty(),
+                o.timeFrom.orEmpty(),
+                o.timeTo.orEmpty()
             )
             sb.append(row.joinToString(DELIM.toString()) { escape(it) }).append("\r\n")
         }
@@ -109,7 +120,10 @@ object CsvHelper {
                     area = cell(row, "area"),
                     type = type,
                     latitude = cell(row, "lat").replace(',', '.').toDoubleOrNull(),
-                    longitude = cell(row, "lon").replace(',', '.').toDoubleOrNull()
+                    longitude = cell(row, "lon").replace(',', '.').toDoubleOrNull(),
+                    info = cell(row, "info").ifBlank { null },
+                    timeFrom = TimeUtil.clean(cell(row, "tfrom")),
+                    timeTo = TimeUtil.clean(cell(row, "tto"))
                 )
             )
         }
@@ -121,6 +135,7 @@ object CsvHelper {
         val decomposed = Normalizer.normalize(value.trim().lowercase(), Normalizer.Form.NFD)
         return decomposed
             .replace(Regex("\\p{M}+"), "")
+            .replace('ς', 'σ')
             .replace(Regex("[\\s_\\-.]"), "")
     }
 

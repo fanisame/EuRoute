@@ -27,8 +27,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -37,9 +40,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.courier.delivery.model.Lang
 import com.courier.delivery.model.Order
 import com.courier.delivery.model.OrderType
-import com.courier.delivery.util.CsvHelper
-import com.courier.delivery.util.GeocoderHelper
-import com.courier.delivery.util.NavigationHelper
+import com.courier.delivery.util.*
 import com.courier.delivery.viewmodel.OrdersViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -67,6 +68,8 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
     var showAddDialog by remember { mutableStateOf(false) }
     var showOptimize by remember { mutableStateOf(false) }
     var showNavChooser by remember { mutableStateOf<Order?>(null) }
+    var fixOrder by remember { mutableStateOf<Order?>(null) }
+    var showPaste by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
 
     fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -112,12 +115,12 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
     }
 
     // ---- Stop completion with undo ----
-    val onComplete: (Order) -> Unit = { order ->
-        viewModel.completeOrder(order, context)
+    val onCompleteMany: (List<Order>) -> Unit = { list ->
+        viewModel.completeOrders(list, context)
         scope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
             val result = snackbarHostState.showSnackbar(
-                message = s.completedMsg.format(order.customerName),
+                message = if (list.size == 1) s.completedMsg.format(list[0].customerName) else s.completedManyMsg.format(list.size),
                 actionLabel = s.undo,
                 duration = SnackbarDuration.Short
             )
@@ -171,6 +174,13 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
                                 onClick = {
                                     menuExpanded = false
                                     exportLauncher.launch("euroute_orders.csv")
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(s.menuPaste) },
+                                onClick = {
+                                    menuExpanded = false
+                                    showPaste = true
                                 }
                             )
                             DropdownMenuItem(
@@ -233,9 +243,10 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
                     modifier = Modifier.weight(1f),
                     orders = viewModel.orders,
                     s = s,
-                    onComplete = onComplete,
+                    onCompleteMany = onCompleteMany,
                     onCall = onCall,
-                    onNavigate = onNavigate
+                    onNavigate = onNavigate,
+                    onFixLocation = { order -> fixOrder = order }
                 )
             } else {
                 RouteTab(
@@ -245,8 +256,9 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
                     s = s,
                     onNavigate = onNavigate,
                     onCall = onCall,
-                    onComplete = onComplete,
-                    onSkip = { order -> viewModel.skipOrder(order, context) }
+                    onCompleteMany = onCompleteMany,
+                    onSkip = { order -> viewModel.skipOrder(order, context) },
+                    onFixLocation = { order -> fixOrder = order }
                 )
             }
         }
@@ -255,10 +267,11 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
     if (showAddDialog) {
         AddOrderDialog(
             s = s,
+            existing = viewModel.orders,
             onDismiss = { showAddDialog = false },
-            onAdd = { order ->
+            onAdd = { order, keepOpen ->
                 viewModel.addOrder(order, context)
-                showAddDialog = false
+                if (!keepOpen) showAddDialog = false
             }
         )
     }
@@ -303,6 +316,36 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
             }
         )
     }
+
+    fixOrder?.let { order ->
+        val near = remember(order.id) {
+            LocationHelper.getLastKnownLocation(context)?.let { it.latitude to it.longitude }
+        }
+        LocationPickerDialog(
+            s = s,
+            query = geoQuery(order.address, order.area, order.postalCode),
+            near = near,
+            autoPickSingle = false,
+            onPick = { la, lo ->
+                viewModel.setOrderLocation(order.id, la, lo, context)
+                fixOrder = null
+            },
+            onDismiss = { fixOrder = null }
+        )
+    }
+
+    if (showPaste) {
+        PasteOrdersDialog(
+            s = s,
+            onDismiss = { showPaste = false },
+            onAdd = { list ->
+                val added = viewModel.importOrders(context, list)
+                toast(s.importDone.format(added))
+                showPaste = false
+                viewModel.geocodeMissing(context)
+            }
+        )
+    }
 }
 
 // ============================ STOPS (LIST) TAB ============================
@@ -312,25 +355,187 @@ private fun StopsTab(
     modifier: Modifier,
     orders: List<Order>,
     s: Strings,
-    onComplete: (Order) -> Unit,
+    onCompleteMany: (List<Order>) -> Unit,
     onCall: (Order) -> Unit,
-    onNavigate: (Order) -> Unit
+    onNavigate: (Order) -> Unit,
+    onFixLocation: (Order) -> Unit
 ) {
     if (orders.isEmpty()) {
         Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Text(s.emptyOrders, style = MaterialTheme.typography.bodyLarge)
         }
     } else {
+        val groups = Grouping.groups(orders)
         LazyColumn(modifier, contentPadding = PaddingValues(top = 4.dp, bottom = 88.dp)) {
-            itemsIndexed(orders, key = { _, order -> order.id }) { index, order ->
-                OrderItem(
-                    order = order,
-                    index = index,
-                    s = s,
-                    onComplete = { onComplete(order) },
-                    onCall = { onCall(order) },
-                    onNavigate = { onNavigate(order) }
-                )
+            itemsIndexed(groups, key = { _, group -> group.first().id }) { index, group ->
+                if (group.size == 1) {
+                    val order = group[0]
+                    OrderItem(
+                        order = order,
+                        index = index,
+                        s = s,
+                        onComplete = { onCompleteMany(listOf(order)) },
+                        onCall = { onCall(order) },
+                        onNavigate = { onNavigate(order) },
+                        onFixLocation = { onFixLocation(order) }
+                    )
+                } else {
+                    GroupCard(
+                        group = group,
+                        index = index,
+                        s = s,
+                        onCompleteMany = onCompleteMany,
+                        onCall = onCall,
+                        onNavigate = onNavigate,
+                        onFixLocation = onFixLocation
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Delivery time window as a small line; turns amber 30 min before the deadline and red after it. */
+@Composable
+fun TimeChip(order: Order, s: Strings) {
+    val from = TimeUtil.minutes(order.timeFrom)
+    val to = TimeUtil.minutes(order.timeTo)
+    if (from != null || to != null) {
+        var now by remember { mutableStateOf(TimeUtil.nowMinutes()) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(60_000)
+                now = TimeUtil.nowMinutes()
+            }
+        }
+        val color = when {
+            to != null && now > to -> MaterialTheme.colorScheme.error
+            to != null && to - now <= 30 -> PickupColor
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        val text = when {
+            from != null && to != null -> "${TimeUtil.format(from)}–${TimeUtil.format(to)}"
+            to != null -> s.until.format(TimeUtil.format(to))
+            from != null -> s.after.format(TimeUtil.format(from))
+            else -> ""
+        }
+        Text(
+            "🕑 $text",
+            color = color,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+/** One stop with several packages: one navigation, one tap to complete everything. */
+@Composable
+fun GroupCard(
+    group: List<Order>,
+    index: Int,
+    s: Strings,
+    onCompleteMany: (List<Order>) -> Unit,
+    onCall: (Order) -> Unit,
+    onNavigate: (Order) -> Unit,
+    onFixLocation: (Order) -> Unit
+) {
+    val first = group.first()
+    var confirmAll by remember { mutableStateOf(false) }
+
+    if (confirmAll) {
+        AlertDialog(
+            onDismissRequest = { confirmAll = false },
+            title = { Text(s.completeTitle) },
+            text = { Text(s.completeAllText.format(group.size)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmAll = false
+                    onCompleteMany(group)
+                }) { Text(s.yes) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmAll = false }) { Text(s.no) }
+            }
+        )
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp)) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("${index + 1}", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(first.address, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("${first.area} ${first.postalCode}".trim(), style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        s.packagesCount.format(group.size),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                IconButton(onClick = { onNavigate(first) }) {
+                    Icon(Icons.Default.Navigation, contentDescription = s.navigate, tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+            if (first.geoNote == "ambiguous") {
+                TextButton(onClick = { onFixLocation(first) }, contentPadding = PaddingValues(0.dp)) {
+                    Text(s.checkLocation, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            group.forEach { o ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (o.type == OrderType.DELIVERY) Icons.Default.LocalShipping else Icons.Default.AddCircle,
+                        contentDescription = null,
+                        tint = typeColor(o.type),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(o.customerName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                        if (!o.info.isNullOrBlank()) {
+                            Text(
+                                "ℹ ${o.info}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        TimeChip(o, s)
+                    }
+                    IconButton(onClick = { onCall(o) }, enabled = o.phone.isNotBlank()) {
+                        Icon(Icons.Default.Phone, contentDescription = s.call)
+                    }
+                    IconButton(onClick = { onCompleteMany(listOf(o)) }) {
+                        Icon(Icons.Default.Check, contentDescription = s.complete, tint = DoneColor)
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Button(
+                onClick = { confirmAll = true },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = DoneColor, contentColor = Color.White)
+            ) {
+                Icon(Icons.Default.Check, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(s.completeAll.format(group.size))
             }
         }
     }
@@ -344,7 +549,8 @@ fun OrderItem(
     s: Strings,
     onComplete: () -> Unit,
     onCall: () -> Unit,
-    onNavigate: () -> Unit
+    onNavigate: () -> Unit,
+    onFixLocation: () -> Unit
 ) {
     val color = typeColor(order.type)
     var showConfirm by remember { mutableStateOf(false) }
@@ -429,6 +635,23 @@ fun OrderItem(
                     Column(Modifier.weight(1f)) {
                         Text(order.customerName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text("${order.address}, ${order.area} ${order.postalCode}".trim(), style = MaterialTheme.typography.bodyMedium)
+                        if (!order.info.isNullOrBlank()) {
+                            Text(
+                                "ℹ ${order.info}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        TimeChip(order, s)
+                        if (order.geoNote == "ambiguous") {
+                            TextButton(
+                                onClick = onFixLocation,
+                                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
+                            ) {
+                                Text(s.checkLocation, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
                         Spacer(Modifier.height(4.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
@@ -469,12 +692,14 @@ private fun RouteTab(
     s: Strings,
     onNavigate: (Order) -> Unit,
     onCall: (Order) -> Unit,
-    onComplete: (Order) -> Unit,
-    onSkip: (Order) -> Unit
+    onCompleteMany: (List<Order>) -> Unit,
+    onSkip: (Order) -> Unit,
+    onFixLocation: (Order) -> Unit
 ) {
     val total = completed + orders.size
-    val current = orders.firstOrNull()
-    val next = orders.getOrNull(1)
+    val groups = Grouping.groups(orders)
+    val currentGroup = groups.firstOrNull()
+    val nextGroup = groups.getOrNull(1)
 
     Column(
         modifier
@@ -489,7 +714,7 @@ private fun RouteTab(
             modifier = Modifier.fillMaxWidth().height(8.dp)
         )
 
-        if (current == null) {
+        if (currentGroup == null) {
             Spacer(Modifier.height(48.dp))
             Text(
                 if (completed > 0) s.routeDone else s.emptyOrders,
@@ -504,6 +729,8 @@ private fun RouteTab(
                 )
             }
         } else {
+            val current = currentGroup.first()
+            val isGroup = currentGroup.size > 1
             val color = typeColor(current.type)
 
             Card(
@@ -516,26 +743,87 @@ private fun RouteTab(
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = if (current.type == OrderType.DELIVERY) Icons.Default.LocalShipping else Icons.Default.AddCircle,
-                            contentDescription = null,
-                            tint = color,
-                            modifier = Modifier.size(20.dp)
+                    if (!isGroup) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = if (current.type == OrderType.DELIVERY) Icons.Default.LocalShipping else Icons.Default.AddCircle,
+                                contentDescription = null,
+                                tint = color,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(typeLabel(current.type, s), style = MaterialTheme.typography.labelLarge, color = color)
+                        }
+                        Text(current.customerName, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        Text(current.address, style = MaterialTheme.typography.titleMedium)
+                    } else {
+                        Text(
+                            s.packagesCount.format(currentGroup.size),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
                         )
-                        Spacer(Modifier.width(6.dp))
-                        Text(typeLabel(current.type, s), style = MaterialTheme.typography.labelLarge, color = color)
+                        Text(current.address, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     }
-                    Text(current.customerName, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text(current.address, style = MaterialTheme.typography.titleMedium)
                     Text("${current.area} ${current.postalCode}".trim(), style = MaterialTheme.typography.bodyLarge)
-                    if (current.phone.isNotBlank()) {
-                        Text(current.phone, style = MaterialTheme.typography.bodyLarge)
+                    if (!isGroup) {
+                        if (current.phone.isNotBlank()) {
+                            Text(current.phone, style = MaterialTheme.typography.bodyLarge)
+                        }
+                        if (!current.info.isNullOrBlank()) {
+                            Text(
+                                "ℹ ${current.info}",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        TimeChip(current, s)
+                    }
+                    if (current.geoNote == "ambiguous") {
+                        TextButton(onClick = { onFixLocation(current) }, contentPadding = PaddingValues(0.dp)) {
+                            Text(s.checkLocation, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                     if (current.latitude == null || current.longitude == null) {
                         Text(s.noLocationWarn, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
                     } else {
                         Text("${s.distance}: ${s.formatDistance(current.distanceToNext)}", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (isGroup) {
+                        HorizontalDivider()
+                        currentGroup.forEach { o ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = if (o.type == OrderType.DELIVERY) Icons.Default.LocalShipping else Icons.Default.AddCircle,
+                                    contentDescription = null,
+                                    tint = typeColor(o.type),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(o.customerName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    if (o.phone.isNotBlank()) {
+                                        Text(o.phone, style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                    if (!o.info.isNullOrBlank()) {
+                                        Text(
+                                            "ℹ ${o.info}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    TimeChip(o, s)
+                                }
+                                IconButton(onClick = { onCall(o) }, enabled = o.phone.isNotBlank()) {
+                                    Icon(Icons.Default.Phone, contentDescription = s.call)
+                                }
+                                IconButton(onClick = { onCompleteMany(listOf(o)) }) {
+                                    Icon(Icons.Default.Check, contentDescription = s.complete, tint = DoneColor)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -546,28 +834,33 @@ private fun RouteTab(
                     Spacer(Modifier.width(8.dp))
                     Text(s.navigate)
                 }
-                FilledTonalButton(
-                    onClick = { onCall(current) },
-                    enabled = current.phone.isNotBlank(),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.Phone, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(s.call)
+                if (!isGroup) {
+                    FilledTonalButton(
+                        onClick = { onCall(current) },
+                        enabled = current.phone.isNotBlank(),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Phone, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(s.call)
+                    }
                 }
             }
 
             Button(
-                onClick = { onComplete(current) },
+                onClick = { onCompleteMany(currentGroup) },
                 modifier = Modifier.fillMaxWidth().height(56.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = DoneColor, contentColor = Color.White)
             ) {
                 Icon(Icons.Default.Check, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text(s.complete, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (isGroup) s.completeAll.format(currentGroup.size) else s.complete,
+                    style = MaterialTheme.typography.titleMedium
+                )
             }
 
-            if (orders.size > 1) {
+            if (groups.size > 1) {
                 OutlinedButton(onClick = { onSkip(current) }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.SkipNext, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -575,15 +868,26 @@ private fun RouteTab(
                 }
             }
 
-            if (next != null) {
+            if (nextGroup != null) {
+                val next = nextGroup.first()
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(s.nextStop.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                        Text(next.customerName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        if (nextGroup.size > 1) {
+                            Text(s.packagesCount.format(nextGroup.size), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        } else {
+                            Text(next.customerName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        }
                         Text("${next.address}, ${next.area}".trim(), style = MaterialTheme.typography.bodyMedium)
+                        if (nextGroup.size == 1) {
+                            if (!next.info.isNullOrBlank()) {
+                                Text("ℹ ${next.info}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                            }
+                            TimeChip(next, s)
+                        }
                         Text(
                             "${typeLabel(next.type, s)}  •  ${s.distance}: ${s.formatDistance(next.distanceToNext)}",
                             style = MaterialTheme.typography.labelMedium
@@ -597,20 +901,34 @@ private fun RouteTab(
 
 // ============================ ADD ORDER DIALOG ============================
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddOrderDialog(s: Strings, onDismiss: () -> Unit, onAdd: (Order) -> Unit) {
+fun AddOrderDialog(
+    s: Strings,
+    existing: List<Order>,
+    onDismiss: () -> Unit,
+    onAdd: (Order, Boolean) -> Unit
+) {
+    val context = LocalContext.current
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var postal by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
     var area by remember { mutableStateOf("") }
+    var info by remember { mutableStateOf("") }
+    var timeFrom by remember { mutableStateOf("") }
+    var timeTo by remember { mutableStateOf("") }
     var isDelivery by remember { mutableStateOf(true) }
     var lat by remember { mutableStateOf("") }
     var lon by remember { mutableStateOf("") }
-    var isGeocoding by remember { mutableStateOf(false) }
-    var streetSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+    var suggestions by remember { mutableStateOf<List<StreetSuggestion>>(emptyList()) }
     var skipNextSuggest by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    var showPicker by remember { mutableStateOf(false) }
+    var autoFilledPhone by remember { mutableStateOf("") }
+    val addressFocus = remember { FocusRequester() }
+    val near = remember {
+        LocationHelper.getLastKnownLocation(context)?.let { it.latitude to it.longitude }
+    }
 
     // Auto-fill area when the postal code has 5 digits
     LaunchedEffect(postal) {
@@ -620,17 +938,64 @@ fun AddOrderDialog(s: Strings, onDismiss: () -> Unit, onAdd: (Order) -> Unit) {
         }
     }
 
-    // Street suggestions, debounced so we do not call the network on every keystroke
+    // Street suggestions: from the address book at once (from the first letter),
+    // then online (Photon) after a short pause
     LaunchedEffect(address, postal) {
         if (skipNextSuggest) {
             skipNextSuggest = false
-            streetSuggestions = emptyList()
-        } else if (address.length >= 2 && postal.isNotBlank()) {
-            delay(450)
-            streetSuggestions = withContext(Dispatchers.IO) { GeocoderHelper.suggestStreets(address, postal) }
-        } else {
-            streetSuggestions = emptyList()
+            suggestions = emptyList()
+            return@LaunchedEffect
         }
+        val q = address.trim()
+        if (q.isEmpty() || Regex("\\s\\d+\\S*$").containsMatchIn(q)) {
+            suggestions = emptyList()
+            return@LaunchedEffect
+        }
+        val local = AddressBook.streetSuggestions(context, q, postal)
+        suggestions = local
+        if (q.length >= 2) {
+            delay(400)
+            val online = withContext(Dispatchers.IO) { PhotonHelper.streets(q, postal, near?.first, near?.second) }
+            suggestions = (local + online)
+                .distinctBy { AddressBook.norm(it.street) + "|" + it.postalCode }
+                .take(8)
+        }
+    }
+
+    val duplicate = address.isNotBlank() && existing.any {
+        AddressBook.norm(it.address) == AddressBook.norm(address) && it.postalCode.trim() == postal.trim()
+    }
+
+    fun buildOrder(): Order? {
+        if (address.isBlank()) return null
+        return Order(
+            customerName = name.trim().ifBlank { address.trim() },
+            phone = phone.trim(),
+            postalCode = postal.trim(),
+            address = address.trim(),
+            area = area.trim(),
+            type = if (isDelivery) OrderType.DELIVERY else OrderType.PICKUP,
+            latitude = lat.replace(',', '.').toDoubleOrNull(),
+            longitude = lon.replace(',', '.').toDoubleOrNull(),
+            info = info.trim().ifBlank { null },
+            timeFrom = TimeUtil.clean(timeFrom),
+            timeTo = TimeUtil.clean(timeTo)
+        )
+    }
+
+    fun pickTime(current: String, onPicked: (String) -> Unit) {
+        val m = TimeUtil.minutes(current) ?: TimeUtil.nowMinutes()
+        android.app.TimePickerDialog(
+            context,
+            { _, h, mi -> onPicked(TimeUtil.format(h * 60 + mi)) },
+            m / 60,
+            m % 60,
+            true
+        ).show()
+    }
+
+    fun addInfoChip(label: String) {
+        info = if (info.isBlank()) "$label: " else "$info, $label: "
     }
 
     AlertDialog(
@@ -641,14 +1006,37 @@ fun AddOrderDialog(s: Strings, onDismiss: () -> Unit, onAdd: (Order) -> Unit) {
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(s.fName) }, singleLine = true)
                 OutlinedTextField(
                     value = phone,
-                    onValueChange = { phone = it },
+                    onValueChange = { v ->
+                        phone = v
+                        val digits = v.filter { it.isDigit() }
+                        if (digits.length >= 6 && digits != autoFilledPhone) {
+                            val c = AddressBook.findByPhone(context, digits)
+                            if (c != null) {
+                                autoFilledPhone = digits
+                                if (name.isBlank()) name = c.name
+                                if (postal.isBlank()) postal = c.postalCode
+                                if (address.isBlank()) {
+                                    skipNextSuggest = true
+                                    address = c.address
+                                }
+                                if (area.isBlank()) area = c.area
+                                if (info.isBlank()) info = c.info.orEmpty()
+                                val cLat = c.lat
+                                val cLon = c.lon
+                                if (lat.isBlank() && cLat != null && cLon != null) {
+                                    lat = cLat.toString()
+                                    lon = cLon.toString()
+                                }
+                            }
+                        }
+                    },
                     label = { Text(s.fPhone) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
                 )
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(s.fName) }, singleLine = true)
                 OutlinedTextField(
                     value = postal,
                     onValueChange = { postal = it },
@@ -660,18 +1048,63 @@ fun AddOrderDialog(s: Strings, onDismiss: () -> Unit, onAdd: (Order) -> Unit) {
                     value = address,
                     onValueChange = { address = it },
                     label = { Text(s.fAddress) },
-                    singleLine = true
+                    singleLine = true,
+                    modifier = Modifier.focusRequester(addressFocus)
                 )
-                streetSuggestions.forEach { suggestion ->
+                suggestions.forEach { sug ->
                     TextButton(onClick = {
                         skipNextSuggest = true
-                        address = suggestion
-                        streetSuggestions = emptyList()
+                        address = sug.street + " "
+                        if (sug.postalCode.isNotBlank() && postal.isBlank()) postal = sug.postalCode
+                        if (sug.area.isNotBlank() && area.isBlank()) area = sug.area
+                        suggestions = emptyList()
+                        addressFocus.requestFocus()
                     }) {
-                        Text(suggestion)
+                        Text(
+                            buildString {
+                                if (sug.local) append("★ ")
+                                append(sug.street)
+                                if (sug.area.isNotBlank()) append(" · ").append(sug.area)
+                                if (sug.postalCode.isNotBlank()) append(" · ").append(sug.postalCode)
+                            }
+                        )
                     }
                 }
+                if (duplicate) {
+                    Text(s.duplicateWarn, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                }
                 OutlinedTextField(value = area, onValueChange = { area = it }, label = { Text(s.fArea) }, singleLine = true)
+
+                OutlinedTextField(
+                    value = info,
+                    onValueChange = { info = it },
+                    label = { Text(s.fInfo) },
+                    minLines = 1,
+                    maxLines = 3
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AssistChip(onClick = { addInfoChip(s.chipFloor) }, label = { Text(s.chipFloor) })
+                    AssistChip(onClick = { addInfoChip(s.chipSpot) }, label = { Text(s.chipSpot) })
+                    AssistChip(onClick = { addInfoChip(s.chipBell) }, label = { Text(s.chipBell) })
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(onClick = { pickTime(timeFrom) { timeFrom = it } }, modifier = Modifier.weight(1f)) {
+                        Text(if (timeFrom.isBlank()) s.timeFromBtn else s.after.format(timeFrom))
+                    }
+                    OutlinedButton(onClick = { pickTime(timeTo) { timeTo = it } }, modifier = Modifier.weight(1f)) {
+                        Text(if (timeTo.isBlank()) s.timeToBtn else s.until.format(timeTo))
+                    }
+                    if (timeFrom.isNotBlank() || timeTo.isNotBlank()) {
+                        TextButton(onClick = {
+                            timeFrom = ""
+                            timeTo = ""
+                        }) { Text("✕") }
+                    }
+                }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = isDelivery, onClick = { isDelivery = true })
@@ -681,9 +1114,18 @@ fun AddOrderDialog(s: Strings, onDismiss: () -> Unit, onAdd: (Order) -> Unit) {
                     Text(s.pickup)
                 }
 
+                // Pasting "37.9838, 23.7275" from Google Maps into the first field fills both
                 OutlinedTextField(
                     value = lat,
-                    onValueChange = { lat = it },
+                    onValueChange = { v ->
+                        val m = Regex("(-?\\d+[.,]\\d+)\\s*[,;\\s]\\s*(-?\\d+[.,]\\d+)").find(v)
+                        if (m != null) {
+                            lat = m.groupValues[1]
+                            lon = m.groupValues[2]
+                        } else {
+                            lat = v
+                        }
+                    },
                     label = { Text(s.fLat) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
@@ -697,47 +1139,198 @@ fun AddOrderDialog(s: Strings, onDismiss: () -> Unit, onAdd: (Order) -> Unit) {
                 )
 
                 Button(
-                    onClick = {
-                        if (address.isNotBlank()) {
-                            isGeocoding = true
-                            scope.launch {
-                                val result = withContext(Dispatchers.IO) {
-                                    GeocoderHelper.geocode("$address, $area $postal")
-                                }
-                                isGeocoding = false
-                                if (result != null) {
-                                    lat = result.first.toString()
-                                    lon = result.second.toString()
-                                }
-                            }
-                        }
-                    },
-                    enabled = !isGeocoding && address.isNotBlank()
+                    onClick = { showPicker = true },
+                    enabled = address.isNotBlank()
                 ) {
-                    Text(if (isGeocoding) s.searching else s.findLocation)
+                    Text(s.findLocation)
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                if (name.isNotBlank() && address.isNotBlank()) {
-                    onAdd(
-                        Order(
-                            customerName = name.trim(),
-                            phone = phone.trim(),
-                            postalCode = postal.trim(),
-                            address = address.trim(),
-                            area = area.trim(),
-                            type = if (isDelivery) OrderType.DELIVERY else OrderType.PICKUP,
-                            latitude = lat.replace(',', '.').toDoubleOrNull(),
-                            longitude = lon.replace(',', '.').toDoubleOrNull()
-                        )
-                    )
-                }
-            }) { Text(s.add) }
+            Row {
+                TextButton(onClick = {
+                    val order = buildOrder()
+                    if (order != null) {
+                        onAdd(order, true)
+                        // next order: keep ΤΚ, area and type (same neighbourhood), clear the rest
+                        name = ""
+                        phone = ""
+                        address = ""
+                        info = ""
+                        timeFrom = ""
+                        timeTo = ""
+                        lat = ""
+                        lon = ""
+                        autoFilledPhone = ""
+                        suggestions = emptyList()
+                    }
+                }) { Text(s.addNext) }
+                TextButton(onClick = {
+                    val order = buildOrder()
+                    if (order != null) onAdd(order, false)
+                }) { Text(s.add) }
+            }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(s.cancel) }
         }
+    )
+
+    if (showPicker) {
+        LocationPickerDialog(
+            s = s,
+            query = geoQuery(address, area, postal),
+            near = near,
+            autoPickSingle = true,
+            onPick = { la, lo ->
+                lat = la.toString()
+                lon = lo.toString()
+                showPicker = false
+            },
+            onDismiss = { showPicker = false }
+        )
+    }
+}
+
+// ============================ LOCATION PICKER ============================
+
+/**
+ * Looks up the address and lists every place that matches it, nearest to the courier first.
+ * Solves "same street name, same ΤΚ": the courier picks the right one.
+ */
+@Composable
+fun LocationPickerDialog(
+    s: Strings,
+    query: String,
+    near: Pair<Double, Double>?,
+    autoPickSingle: Boolean,
+    onPick: (Double, Double) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var loading by remember { mutableStateOf(true) }
+    var items by remember { mutableStateOf<List<GeoCandidate>>(emptyList()) }
+
+    LaunchedEffect(query) {
+        loading = true
+        val found = withContext(Dispatchers.IO) { GeoSearch.candidates(query, near?.first, near?.second) }
+        items = found
+        loading = false
+        if (autoPickSingle && found.size == 1) onPick(found[0].lat, found[0].lon)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s.pickLocationTitle) },
+        text = {
+            when {
+                loading -> Text(s.searching)
+                items.isEmpty() -> Text(s.noResults)
+                else -> Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (items.size > 1) {
+                        Text(s.pickLocationHint, style = MaterialTheme.typography.bodySmall)
+                    }
+                    items.forEach { c ->
+                        OutlinedButton(
+                            onClick = { onPick(c.lat, c.lon) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(c.label, style = MaterialTheme.typography.bodyMedium)
+                                val d = c.distanceMeters
+                                if (d != null) {
+                                    Text(
+                                        s.fromYou.format(s.formatDistance(d)),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text(s.cancel) } }
+    )
+}
+
+// ============================ PASTE MANY ORDERS ============================
+
+@Composable
+fun PasteOrdersDialog(s: Strings, onDismiss: () -> Unit, onAdd: (List<Order>) -> Unit) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var text by remember { mutableStateOf("") }
+    val parsed = remember(text) { PasteParser.parse(context, text) }
+    var excluded by remember(text) { mutableStateOf(setOf<String>()) }
+    val selected = parsed.filter { it.id !in excluded }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s.pasteTitle) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(s.pasteHint, style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    minLines = 4,
+                    maxLines = 8,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TextButton(onClick = {
+                    val pasted = clipboard.getText()?.text
+                    if (pasted != null) text = pasted
+                }) { Text(s.pasteFromClipboard) }
+                if (text.isNotBlank()) {
+                    Text(s.pasteFound.format(parsed.size), style = MaterialTheme.typography.labelLarge)
+                }
+                parsed.forEach { o ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = o.id !in excluded,
+                            onCheckedChange = { checked ->
+                                excluded = if (checked) excluded - o.id else excluded + o.id
+                            }
+                        )
+                        Column {
+                            Text(o.customerName, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "${o.address}, ${o.area} ${o.postalCode}".trim(),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            val extras = listOfNotNull(
+                                o.phone.ifBlank { null },
+                                o.info,
+                                o.timeFrom?.let { s.after.format(it) },
+                                o.timeTo?.let { s.until.format(it) },
+                                if (o.type == OrderType.PICKUP) s.pickup else null
+                            )
+                            if (extras.isNotEmpty()) {
+                                Text(
+                                    extras.joinToString(" · "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = selected.isNotEmpty(),
+                onClick = { onAdd(selected) }
+            ) { Text(s.pasteAdd.format(selected.size)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(s.cancel) } }
     )
 }

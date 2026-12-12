@@ -14,5 +14,12 @@ data class Order(
     val type: OrderType,
     val latitude: Double? = null,
     val longitude: Double? = null,
+    /** Delivery info: floor, bell, position in the truck, etc. (nullable: old saved orders have no such field) */
+    val info: String? = null,
+    /** "ambiguous" when several different places matched the address and the location should be checked. */
+    val geoNote: String? = null,
+    /** Delivery time window as "HH:mm": not before / not after. */
+    val timeFrom: String? = null,
+    val timeTo: String? = null,
     var distanceToNext: Float = 0f // meters to next order (or from current if first)
 )

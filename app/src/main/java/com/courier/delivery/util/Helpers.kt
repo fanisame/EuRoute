@@ -196,7 +196,21 @@ object PersistenceHelper {
 }
 
 object Optimizer {
-    fun optimize(orders: List<Order>, currentLat: Double, currentLon: Double): List<Order> {
+    private const val METERS_PER_MIN = 500.0   // ~30 km/h in town
+    private const val SERVICE_MINUTES = 3.0     // time spent at each stop
+    private const val URGENT_BONUS_METERS = 100000.0
+
+    /**
+     * Nearest-neighbour route that also respects time windows: a stop that must be reached "until" a time gets
+     * more and more priority as the deadline gets close, a stop that is only allowed "from" a time is not
+     * visited early (waiting is penalised).
+     */
+    fun optimize(
+        orders: List<Order>,
+        currentLat: Double,
+        currentLon: Double,
+        nowMinutes: Int = TimeUtil.nowMinutes()
+    ): List<Order> {
         if (orders.isEmpty()) return orders
         val remaining = orders.filter { it.latitude != null && it.longitude != null }.toMutableList()
         val withoutCoords = orders.filter { it.latitude == null || it.longitude == null }
@@ -204,15 +218,39 @@ object Optimizer {
 
         var curLat = currentLat
         var curLon = currentLon
+        var clock = nowMinutes.toDouble()
 
         while (remaining.isNotEmpty()) {
-            val nearest = remaining.minByOrNull { order ->
-                LocationHelper.haversineMeters(curLat, curLon, order.latitude!!, order.longitude!!)
-            } ?: remaining.first()
-            optimized.add(nearest)
-            remaining.remove(nearest)
-            curLat = nearest.latitude!!
-            curLon = nearest.longitude!!
+            var best: Order = remaining.first()
+            var bestCost = Double.MAX_VALUE
+            var bestArrival = clock
+            for (order in remaining) {
+                val dist = LocationHelper.haversineMeters(curLat, curLon, order.latitude!!, order.longitude!!).toDouble()
+                val arrival = clock + dist / METERS_PER_MIN
+                val from = TimeUtil.minutes(order.timeFrom)
+                val to = TimeUtil.minutes(order.timeTo)
+                var cost = dist
+                if (from != null && arrival < from) cost += (from - arrival) * METERS_PER_MIN
+                if (to != null) {
+                    val slack = to - maxOf(arrival, from?.toDouble() ?: 0.0)
+                    if (slack < 0.0) {
+                        cost -= URGENT_BONUS_METERS
+                    } else if (slack < 60.0) {
+                        cost -= (60.0 - slack) * METERS_PER_MIN * 0.8
+                    }
+                }
+                if (cost < bestCost) {
+                    best = order
+                    bestCost = cost
+                    bestArrival = arrival
+                }
+            }
+            val bestFrom = TimeUtil.minutes(best.timeFrom)
+            clock = maxOf(bestArrival, bestFrom?.toDouble() ?: 0.0) + SERVICE_MINUTES
+            optimized.add(best)
+            remaining.remove(best)
+            curLat = best.latitude!!
+            curLon = best.longitude!!
         }
         optimized.addAll(withoutCoords)
         return optimized

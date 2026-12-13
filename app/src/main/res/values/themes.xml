@@ -1,7 +1,3 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.CourierDelivery" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:statusBarColor">#2E2819</item>
-        <item name="android:windowLightStatusBar">false</item>
-    </style>
+    <style name="Theme.EuRoute" parent="android:Theme.Material.Light.NoActionBar" />
 </resources>

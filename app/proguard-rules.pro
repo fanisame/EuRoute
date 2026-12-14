@@ -1,1 +1,1 @@
-# Add project specific ProGuard rules here.
+# EuRoute: no special rules needed (minify is off).

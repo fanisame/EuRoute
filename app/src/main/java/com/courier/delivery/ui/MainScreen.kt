@@ -41,6 +41,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.courier.delivery.model.Lang
 import com.courier.delivery.model.Order
 import com.courier.delivery.model.OrderType
+import com.courier.delivery.ocr.LabelReader
+import com.courier.delivery.ocr.OcrScanner
 import com.courier.delivery.util.*
 import com.courier.delivery.viewmodel.OrdersViewModel
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +73,7 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
     var showNavChooser by remember { mutableStateOf<Order?>(null) }
     var fixOrder by remember { mutableStateOf<Order?>(null) }
     var showPaste by remember { mutableStateOf(false) }
+    var pasteInitial by remember { mutableStateOf("") }
     var menuExpanded by remember { mutableStateOf(false) }
 
     fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -111,6 +114,25 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
                     }.isSuccess
                 }
                 toast(if (ok) s.exportDone else s.exportFailed)
+            }
+        }
+    }
+
+    // ---- Parcel label photos -> OCR on the phone -> the "Paste list" preview ----
+    val scanLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                val lines = mutableListOf<String>()
+                for (uri in uris) {
+                    val line = runCatching { LabelReader.toPasteLine(OcrScanner.readLines(context, uri)) }.getOrNull()
+                    if (line != null) lines.add(line)
+                }
+                if (lines.isEmpty()) {
+                    toast(s.scanNothing)
+                } else {
+                    pasteInitial = lines.joinToString("\n")
+                    showPaste = true
+                }
             }
         }
     }
@@ -181,7 +203,15 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
                                 text = { Text(s.menuPaste) },
                                 onClick = {
                                     menuExpanded = false
+                                    pasteInitial = ""
                                     showPaste = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(s.menuScan) },
+                                onClick = {
+                                    menuExpanded = false
+                                    scanLauncher.launch("image/*")
                                 }
                             )
                             DropdownMenuItem(
@@ -338,6 +368,7 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
     if (showPaste) {
         PasteOrdersDialog(
             s = s,
+            initialText = pasteInitial,
             onDismiss = { showPaste = false },
             onAdd = { list ->
                 val added = viewModel.importOrders(context, list)
@@ -1262,10 +1293,10 @@ fun LocationPickerDialog(
 // ============================ PASTE MANY ORDERS ============================
 
 @Composable
-fun PasteOrdersDialog(s: Strings, onDismiss: () -> Unit, onAdd: (List<Order>) -> Unit) {
+fun PasteOrdersDialog(s: Strings, initialText: String = "", onDismiss: () -> Unit, onAdd: (List<Order>) -> Unit) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    var text by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf(initialText) }
     val parsed = remember(text) { PasteParser.parse(context, text) }
     var excluded by remember(text) { mutableStateOf(setOf<String>()) }
     val selected = parsed.filter { it.id !in excluded }

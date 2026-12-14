@@ -89,7 +89,9 @@ data class Strings(
     val pasteHint: String,
     val pasteFromClipboard: String,
     val pasteFound: String,
-    val pasteAdd: String
+    val pasteAdd: String,
+    val menuScan: String,
+    val scanNothing: String
 )
 
 fun Strings.formatDistance(meters: Float): String = when {
@@ -183,7 +185,9 @@ private val StringsEl = Strings(
     pasteHint = "Μία παραγγελία ανά γραμμή, π.χ. «Γιώργος, 6970000001, Βουλής 12, 11743». Αναγνωρίζονται τηλέφωνο, ΤΚ, «έως 12:00», «μετά 14:00» και η λέξη «παραλαβή». Ξεμάρκαρε όσες γραμμές διαβάστηκαν λάθος.",
     pasteFromClipboard = "Επικόλληση από το πρόχειρο",
     pasteFound = "Βρέθηκαν %d παραγγελίες",
-    pasteAdd = "Προσθήκη (%d)"
+    pasteAdd = "Προσθήκη (%d)",
+    menuScan = "Φωτογραφίες ετικετών (OCR)",
+    scanNothing = "Δεν διαβάστηκε διεύθυνση από τις φωτογραφίες"
 )
 
 private val StringsEn = Strings(
@@ -271,7 +275,9 @@ private val StringsEn = Strings(
     pasteHint = "One order per line, e.g. “George, 6970000001, Voulis 12, 11743”. Phone, ΤΚ, “by 12:00”, “after 14:00” and the word “pickup” are recognised. Untick any line that was read wrongly.",
     pasteFromClipboard = "Paste from clipboard",
     pasteFound = "%d orders found",
-    pasteAdd = "Add (%d)"
+    pasteAdd = "Add (%d)",
+    menuScan = "Label photos (OCR)",
+    scanNothing = "No address could be read from the photos"
 )
 
 fun stringsFor(lang: Lang): Strings = if (lang == Lang.EN) StringsEn else StringsEl

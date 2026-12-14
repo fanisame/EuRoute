@@ -9,7 +9,8 @@ data class GeoCandidate(
     val lat: Double,
     val lon: Double,
     val label: String,
-    val distanceMeters: Float?
+    val distanceMeters: Float?,
+    val postcode: String = ""
 )
 
 fun geoQuery(address: String, area: String, postal: String): String {
@@ -23,10 +24,11 @@ fun geoQuery(address: String, area: String, postal: String): String {
  */
 object GeoSearch {
     fun candidates(query: String, nearLat: Double?, nearLon: Double?): List<GeoCandidate> {
+        val wanted = Regex("(?<!\\d)\\d{5}(?!\\d)").find(query)?.value.orEmpty()
         return try {
             val sb = StringBuilder("https://nominatim.openstreetmap.org/search?q=")
             sb.append(URLEncoder.encode(query, "UTF-8"))
-            sb.append("&format=json&limit=6&addressdetails=1&countrycodes=gr")
+            sb.append("&format=json&limit=10&addressdetails=1&countrycodes=gr")
             if (nearLat != null && nearLon != null) {
                 sb.append("&viewbox=")
                     .append(nearLon - 0.3).append(',').append(nearLat + 0.2).append(',')
@@ -62,9 +64,10 @@ object GeoSearch {
                 val dist = if (nearLat != null && nearLon != null) {
                     LocationHelper.haversineMeters(nearLat, nearLon, lat, lon)
                 } else null
-                list.add(GeoCandidate(lat, lon, label, dist))
+                list.add(GeoCandidate(lat, lon, label, dist, postcode.replace(" ", "")))
             }
-            if (nearLat != null && nearLon != null) list.sortedBy { it.distanceMeters } else list
+            val byPostal = rankByPostal(list, wanted)
+            if (nearLat != null && nearLon != null) byPostal.sortedBy { it.distanceMeters } else byPostal
         } catch (e: Exception) {
             emptyList()
         }

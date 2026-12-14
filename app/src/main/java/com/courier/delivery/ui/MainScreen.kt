@@ -2,6 +2,7 @@ package com.courier.delivery.ui
 
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -17,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.MoreVert
@@ -74,6 +76,7 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
     var fixOrder by remember { mutableStateOf<Order?>(null) }
     var showPaste by remember { mutableStateOf(false) }
     var pasteInitial by remember { mutableStateOf("") }
+    var showCamera by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
 
     fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -251,8 +254,13 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
         },
         floatingActionButton = {
             if (tab == 0) {
-                FloatingActionButton(onClick = { showAddDialog = true }) {
-                    Icon(Icons.Default.Add, contentDescription = s.add)
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SmallFloatingActionButton(onClick = { showCamera = true }) {
+                        Icon(Icons.Default.CameraAlt, contentDescription = s.menuScan)
+                    }
+                    FloatingActionButton(onClick = { showAddDialog = true }) {
+                        Icon(Icons.Default.Add, contentDescription = s.add)
+                    }
                 }
             }
         },
@@ -377,6 +385,27 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
                 viewModel.geocodeMissing(context)
             }
         )
+    }
+
+    // ---- In-app camera: label after label, nothing is saved in the phone gallery ----
+    if (showCamera) {
+        BackHandler { showCamera = false }
+        Surface(modifier = Modifier.fillMaxSize()) {
+            ScanCameraScreen(
+                el = viewModel.lang == Lang.EL,
+                onClose = { showCamera = false },
+                onDone = { lines ->
+                    showCamera = false
+                    val orders = PasteParser.parse(context, lines.joinToString("\n"))
+                    if (orders.isEmpty()) {
+                        toast(s.scanNothing)
+                    } else {
+                        toast(s.importDone.format(viewModel.importOrders(context, orders)))
+                        viewModel.geocodeMissing(context)
+                    }
+                }
+            )
+        }
     }
 }
 

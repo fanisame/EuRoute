@@ -348,7 +348,9 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
             confirmButton = {
                 TextButton(onClick = {
                     NavigationHelper.openGoogleMaps(
-                        context, "${order.address}, ${order.area}", order.latitude, order.longitude, s.mapsMissing
+                        context, "${order.address}, ${order.area} ${order.postalCode}",
+                        if (order.geoNote == "street") null else order.latitude,
+                        if (order.geoNote == "street") null else order.longitude, s.mapsMissing
                     )
                     showNavChooser = null
                 }) { Text("Google Maps") }
@@ -356,7 +358,9 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
             dismissButton = {
                 TextButton(onClick = {
                     NavigationHelper.openWaze(
-                        context, "${order.address}, ${order.area}", order.latitude, order.longitude, s.wazeMissing
+                        context, "${order.address}, ${order.area} ${order.postalCode}",
+                        if (order.geoNote == "street") null else order.latitude,
+                        if (order.geoNote == "street") null else order.longitude, s.wazeMissing
                     )
                     showNavChooser = null
                 }) { Text("Waze") }
@@ -556,9 +560,9 @@ fun GroupCard(
                     Icon(Icons.Default.Navigation, contentDescription = s.navigate, tint = MaterialTheme.colorScheme.primary)
                 }
             }
-            if (first.geoNote == "ambiguous") {
+            if (first.geoNote != null) {
                 TextButton(onClick = { onFixLocation(first) }, contentPadding = PaddingValues(0.dp)) {
-                    Text(s.checkLocation, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
+                    Text(if (first.geoNote == "street") s.streetOnlyWarn else s.checkLocation, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -713,12 +717,12 @@ fun OrderItem(
                             )
                         }
                         TimeChip(order, s)
-                        if (order.geoNote == "ambiguous") {
+                        if (order.geoNote != null) {
                             TextButton(
                                 onClick = onFixLocation,
                                 contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
                             ) {
-                                Text(s.checkLocation, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
+                                Text(if (order.geoNote == "street") s.streetOnlyWarn else s.checkLocation, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
                             }
                         }
                         Spacer(Modifier.height(4.dp))
@@ -849,9 +853,9 @@ private fun RouteTab(
                         }
                         TimeChip(current, s)
                     }
-                    if (current.geoNote == "ambiguous") {
+                    if (current.geoNote != null) {
                         TextButton(onClick = { onFixLocation(current) }, contentPadding = PaddingValues(0.dp)) {
-                            Text(s.checkLocation, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
+                            Text(if (current.geoNote == "street") s.streetOnlyWarn else s.checkLocation, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
                         }
                     }
                     if (current.latitude == null || current.longitude == null) {
@@ -994,6 +998,7 @@ fun AddOrderDialog(
     var skipNextSuggest by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
     var autoFilledPhone by remember { mutableStateOf("") }
+    var pinFromContact by remember { mutableStateOf(false) }
     val addressFocus = remember { FocusRequester() }
     val near = remember {
         LocationHelper.getLastKnownLocation(context)?.let { it.latitude to it.longitude }
@@ -1097,6 +1102,7 @@ fun AddOrderDialog(
                                 if (lat.isBlank() && cLat != null && cLon != null) {
                                     lat = cLat.toString()
                                     lon = cLon.toString()
+                                    pinFromContact = true
                                 }
                             }
                         }
@@ -1115,7 +1121,15 @@ fun AddOrderDialog(
                 )
                 OutlinedTextField(
                     value = address,
-                    onValueChange = { address = it },
+                    onValueChange = {
+                        address = it
+                        if (pinFromContact) {
+                            // the pin came from the customer's old address: drop it, the new address gets its own
+                            lat = ""
+                            lon = ""
+                            pinFromContact = false
+                        }
+                    },
                     label = { Text(s.fAddress) },
                     singleLine = true,
                     modifier = Modifier.focusRequester(addressFocus)

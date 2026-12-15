@@ -10,7 +10,9 @@ data class GeoCandidate(
     val lon: Double,
     val label: String,
     val distanceMeters: Float?,
-    val postcode: String = ""
+    val postcode: String = "",
+    /** false = the street was found but not the house number that was asked for */
+    val numberMatch: Boolean = true
 )
 
 fun geoQuery(address: String, area: String, postal: String): String {
@@ -27,6 +29,7 @@ data class GeoResult(val candidates: List<GeoCandidate>, val approximate: Boolea
 object GeoSearch {
     fun candidates(query: String, nearLat: Double?, nearLon: Double?): List<GeoCandidate> {
         val wanted = Regex("(?<!\\d)\\d{5}(?!\\d)").find(query)?.value.orEmpty()
+        val requested = GeoQueries.requestedNumber(GeoQueries.parse(query).first)
         return try {
             val sb = StringBuilder("https://nominatim.openstreetmap.org/search?q=")
             sb.append(URLEncoder.encode(query, "UTF-8"))
@@ -66,15 +69,17 @@ object GeoSearch {
                 val dist = if (nearLat != null && nearLon != null) {
                     LocationHelper.haversineMeters(nearLat, nearLon, lat, lon)
                 } else null
-                list.add(GeoCandidate(lat, lon, label, dist, postcode.replace(" ", "")))
+                list.add(GeoCandidate(lat, lon, label, dist, postcode.replace(" ", ""), GeoQueries.numberMatches(requested, house)))
             }
-            if (wanted.length == 5) {
+            val ranked = if (wanted.length == 5) {
                 rankByPostal(list, wanted)
             } else if (nearLat != null && nearLon != null) {
                 list.sortedBy { it.distanceMeters }
             } else {
                 list
             }
+            // a result with the exact house number always comes before a street-only result
+            ranked.sortedBy { if (it.numberMatch) 0 else 1 }
         } catch (e: Exception) {
             emptyList()
         }
@@ -106,7 +111,7 @@ object GeoSearch {
             if (!first) Thread.sleep(1100)
             first = false
             val list = candidates(q, nearLat, nearLon)
-            if (list.isNotEmpty()) return GeoResult(list, approximate)
+            if (list.isNotEmpty()) return GeoResult(list, approximate || !list.first().numberMatch)
         }
         return GeoResult(emptyList(), false)
     }

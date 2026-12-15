@@ -93,7 +93,8 @@ data class Strings(
     val menuScan: String,
     val scanNothing: String,
     val menuResetPins: String,
-    val pinsReset: String
+    val pinsReset: String,
+    val streetOnlyWarn: String
 )
 
 fun Strings.formatDistance(meters: Float): String = when {
@@ -191,7 +192,8 @@ private val StringsEl = Strings(
     menuScan = "Φωτογραφίες ετικετών (OCR)",
     scanNothing = "Δεν διαβάστηκε διεύθυνση από τις φωτογραφίες",
     menuResetPins = "Καθαρισμός αποθηκευμένων στιγμάτων",
-    pinsReset = "Τα στίγματα καθαρίστηκαν, ξαναβρίσκονται τώρα"
+    pinsReset = "Τα στίγματα καθαρίστηκαν, ξαναβρίσκονται τώρα",
+    streetOnlyWarn = "⚠ Βρέθηκε μόνο ο δρόμος, όχι ο αριθμός"
 )
 
 private val StringsEn = Strings(
@@ -283,7 +285,8 @@ private val StringsEn = Strings(
     menuScan = "Label photos (OCR)",
     scanNothing = "No address could be read from the photos",
     menuResetPins = "Clear saved pins",
-    pinsReset = "Pins cleared, finding them again now"
+    pinsReset = "Pins cleared, finding them again now",
+    streetOnlyWarn = "⚠ Only the street was found, not the number"
 )
 
 fun stringsFor(lang: Lang): Strings = if (lang == Lang.EN) StringsEn else StringsEl

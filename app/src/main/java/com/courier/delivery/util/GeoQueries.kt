@@ -18,6 +18,18 @@ object GeoQueries {
     /** "Ermou 10" -> "Ermou" */
     fun streetOnly(address: String): String = address.replace(trailingNumber, "").trim()
 
+    /** "Karatheodori 34" -> "34", "Ermou 10A" -> "10A", no number -> "". */
+    fun requestedNumber(address: String): String {
+        val m = Regex("(\\d+)\\s*([\\p{L}]?)\\s*$").find(address.trim()) ?: return ""
+        return (m.groupValues[1] + m.groupValues[2]).uppercase()
+    }
+
+    /** True when the result's house number is the one asked for (or none was asked for). */
+    fun numberMatches(requested: String, house: String): Boolean {
+        if (requested.isBlank()) return true
+        return house.replace(" ", "").uppercase() == requested.replace(" ", "").uppercase()
+    }
+
     /** Splits a query made as "address, area postal, Greece" back into its parts. */
     fun parse(query: String): Triple<String, String, String> {
         val parts = query.split(", ").map { it.trim() }.filter { it.isNotEmpty() && !it.equals("Greece", true) }

@@ -235,13 +235,14 @@ class OrdersViewModel : ViewModel() {
                     if (candidates.isNotEmpty()) {
                         val best = candidates[0]
                         // an approximate pin (house number or street dropped) is always flagged for checking
-                        val ambiguous = result.approximate || GeoSearch.isAmbiguous(candidates)
+                        val streetOnly = result.approximate
+                        val ambiguous = streetOnly || GeoSearch.isAmbiguous(candidates)
                         val idx = orders.indexOfFirst { it.id == id }
                         if (idx >= 0) {
                             val updated = orders[idx].copy(
                                 latitude = best.lat,
                                 longitude = best.lon,
-                                geoNote = if (ambiguous) "ambiguous" else null
+                                geoNote = if (streetOnly) "street" else if (ambiguous) "ambiguous" else null
                             )
                             orders[idx] = updated
                             // only a certain pin is remembered for next time

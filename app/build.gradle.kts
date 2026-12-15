@@ -12,10 +12,21 @@ android {
         applicationId = "com.courier.delivery"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "2.6"
+        versionCode = 18
+        versionName = "2.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // Fixed signing key: every build is signed the same way, so the phone accepts it as an update
+    // (without it each GitHub build gets a new random key and Android refuses to upgrade).
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("euroute-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {

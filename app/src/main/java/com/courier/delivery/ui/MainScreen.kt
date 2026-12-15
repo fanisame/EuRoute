@@ -45,6 +45,9 @@ import com.courier.delivery.model.Order
 import com.courier.delivery.model.OrderType
 import com.courier.delivery.ocr.LabelReader
 import com.courier.delivery.ocr.OcrScanner
+import com.courier.delivery.util.PackagePhotos
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.courier.delivery.util.*
 import com.courier.delivery.viewmodel.OrdersViewModel
 import kotlinx.coroutines.Dispatchers
@@ -592,6 +595,7 @@ fun GroupCard(
                         }
                         TimeChip(o, s)
                     }
+                    PackagePhoto(o.photoPath, closeText = s.closeBtn)
                     IconButton(onClick = { onCall(o) }, enabled = o.phone.isNotBlank()) {
                         Icon(Icons.Default.Phone, contentDescription = s.call)
                     }
@@ -746,6 +750,7 @@ fun OrderItem(
                             }
                         }
                     }
+                    PackagePhoto(order.photoPath, closeText = s.closeBtn)
                     IconButton(onClick = onNavigate) {
                         Icon(Icons.Default.Navigation, contentDescription = s.navigate, tint = MaterialTheme.colorScheme.primary)
                     }
@@ -852,6 +857,7 @@ private fun RouteTab(
                             )
                         }
                         TimeChip(current, s)
+                        PackagePhoto(current.photoPath, size = 120.dp, closeText = s.closeBtn)
                     }
                     if (current.geoNote != null) {
                         TextButton(onClick = { onFixLocation(current) }, contentPadding = PaddingValues(0.dp)) {
@@ -889,6 +895,7 @@ private fun RouteTab(
                                     }
                                     TimeChip(o, s)
                                 }
+                                PackagePhoto(o.photoPath, closeText = s.closeBtn)
                                 IconButton(onClick = { onCall(o) }, enabled = o.phone.isNotBlank()) {
                                     Icon(Icons.Default.Phone, contentDescription = s.call)
                                 }
@@ -999,6 +1006,8 @@ fun AddOrderDialog(
     var showPicker by remember { mutableStateOf(false) }
     var autoFilledPhone by remember { mutableStateOf("") }
     var pinFromContact by remember { mutableStateOf(false) }
+    var photoPath by remember { mutableStateOf<String?>(null) }
+    var showPhotoCamera by remember { mutableStateOf(false) }
     val addressFocus = remember { FocusRequester() }
     val near = remember {
         LocationHelper.getLastKnownLocation(context)?.let { it.latitude to it.longitude }
@@ -1053,7 +1062,8 @@ fun AddOrderDialog(
             longitude = lon.replace(',', '.').toDoubleOrNull(),
             info = info.trim().ifBlank { null },
             timeFrom = TimeUtil.clean(timeFrom),
-            timeTo = TimeUtil.clean(timeTo)
+            timeTo = TimeUtil.clean(timeTo),
+            photoPath = photoPath
         )
     }
 
@@ -1073,7 +1083,10 @@ fun AddOrderDialog(
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            PackagePhotos.delete(photoPath)
+            onDismiss()
+        },
         title = { Text(s.newOrder) },
         text = {
             Column(
@@ -1197,6 +1210,23 @@ fun AddOrderDialog(
                     Text(s.pickup)
                 }
 
+                // Photo of the parcel (kept privately in the app, shown on the stop; not the label scanner)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(onClick = { showPhotoCamera = true }) {
+                        Text(if (photoPath == null) s.packagePhoto else s.packagePhotoRetake)
+                    }
+                    PackagePhoto(photoPath, closeText = s.closeBtn)
+                    if (photoPath != null) {
+                        TextButton(onClick = {
+                            PackagePhotos.delete(photoPath)
+                            photoPath = null
+                        }) { Text("✕") }
+                    }
+                }
+
                 // Pasting "37.9838, 23.7275" from Google Maps into the first field fills both
                 OutlinedTextField(
                     value = lat,
@@ -1244,6 +1274,7 @@ fun AddOrderDialog(
                         timeTo = ""
                         lat = ""
                         lon = ""
+                        photoPath = null // the photo now belongs to the order that was just added
                         autoFilledPhone = ""
                         suggestions = emptyList()
                     }
@@ -1255,9 +1286,31 @@ fun AddOrderDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(s.cancel) }
+            TextButton(onClick = {
+                PackagePhotos.delete(photoPath)
+                onDismiss()
+            }) { Text(s.cancel) }
         }
     )
+
+    if (showPhotoCamera) {
+        Dialog(
+            onDismissRequest = { showPhotoCamera = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        ) {
+            Surface(modifier = Modifier.fillMaxSize()) {
+                PackagePhotoScreen(
+                    s = s,
+                    onPhoto = { path ->
+                        PackagePhotos.delete(photoPath)
+                        photoPath = path
+                        showPhotoCamera = false
+                    },
+                    onClose = { showPhotoCamera = false }
+                )
+            }
+        }
+    }
 
     if (showPicker) {
         LocationPickerDialog(

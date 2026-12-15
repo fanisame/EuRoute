@@ -21,5 +21,7 @@ data class Order(
     /** Delivery time window as "HH:mm": not before / not after. */
     val timeFrom: String? = null,
     val timeTo: String? = null,
-    var distanceToNext: Float = 0f // meters to next order (or from current if first)
+    var distanceToNext: Float = 0f, // meters to next order (or from current if first)
+    /** Photo of the parcel (private app storage) so that it can be found again in the van. */
+    val photoPath: String? = null
 )

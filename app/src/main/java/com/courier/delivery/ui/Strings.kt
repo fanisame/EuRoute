@@ -94,7 +94,14 @@ data class Strings(
     val scanNothing: String,
     val menuResetPins: String,
     val pinsReset: String,
-    val streetOnlyWarn: String
+    val streetOnlyWarn: String,
+    val packagePhoto: String,
+    val packagePhotoRetake: String,
+    val packagePhotoHint: String,
+    val cameraPermNeeded: String,
+    val cameraAllow: String,
+    val closeBtn: String,
+    val photoFailed: String
 )
 
 fun Strings.formatDistance(meters: Float): String = when {
@@ -193,7 +200,14 @@ private val StringsEl = Strings(
     scanNothing = "Δεν διαβάστηκε διεύθυνση από τις φωτογραφίες",
     menuResetPins = "Καθαρισμός αποθηκευμένων στιγμάτων",
     pinsReset = "Τα στίγματα καθαρίστηκαν, ξαναβρίσκονται τώρα",
-    streetOnlyWarn = "⚠ Βρέθηκε μόνο ο δρόμος, όχι ο αριθμός"
+    streetOnlyWarn = "⚠ Βρέθηκε μόνο ο δρόμος, όχι ο αριθμός",
+    packagePhoto = "📦 Φωτογραφία πακέτου",
+    packagePhotoRetake = "📦 Νέα φωτογραφία",
+    packagePhotoHint = "Φωτογράφισε το πακέτο για να το αναγνωρίσεις μέσα στο φορτηγό",
+    cameraPermNeeded = "Χρειάζεται άδεια για την κάμερα",
+    cameraAllow = "Να επιτραπεί",
+    closeBtn = "Κλείσιμο",
+    photoFailed = "Η φωτογραφία δεν αποθηκεύτηκε, ξαναδοκίμασε"
 )
 
 private val StringsEn = Strings(
@@ -286,7 +300,14 @@ private val StringsEn = Strings(
     scanNothing = "No address could be read from the photos",
     menuResetPins = "Clear saved pins",
     pinsReset = "Pins cleared, finding them again now",
-    streetOnlyWarn = "⚠ Only the street was found, not the number"
+    streetOnlyWarn = "⚠ Only the street was found, not the number",
+    packagePhoto = "📦 Package photo",
+    packagePhotoRetake = "📦 Retake photo",
+    packagePhotoHint = "Photograph the package to recognise it in the van",
+    cameraPermNeeded = "Camera permission is needed",
+    cameraAllow = "Allow",
+    closeBtn = "Close",
+    photoFailed = "The photo was not saved, try again"
 )
 
 fun stringsFor(lang: Lang): Strings = if (lang == Lang.EN) StringsEn else StringsEl

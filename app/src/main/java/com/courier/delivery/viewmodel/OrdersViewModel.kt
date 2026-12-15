@@ -17,6 +17,7 @@ import com.courier.delivery.util.GeoSearch
 import com.courier.delivery.util.Grouping
 import com.courier.delivery.util.LocationHelper
 import com.courier.delivery.util.Optimizer
+import com.courier.delivery.util.PackagePhotos
 import com.courier.delivery.util.PersistenceHelper
 import com.courier.delivery.util.geoQuery
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +53,7 @@ class OrdersViewModel : ViewModel() {
         orders.clear()
         val loaded = PersistenceHelper.loadOrders(context)
         AddressBook.seedIfEmpty(context, loaded)
+        PackagePhotos.purge(context, loaded.mapNotNull { it.photoPath }.toSet())
         val location = LocationHelper.getLastKnownLocation(context)
         val updated = Optimizer.updateDistances(loaded, location?.latitude, location?.longitude)
         orders.addAll(updated)
@@ -96,6 +98,11 @@ class OrdersViewModel : ViewModel() {
         completedCount += removed.size
         PersistenceHelper.saveCompleted(context, completedCount)
         saveAndUpdate(context)
+        // photos of finished orders go away (the last batch is kept so that Undo still has its photos)
+        PackagePhotos.purge(
+            context,
+            (orders.mapNotNull { it.photoPath } + removed.mapNotNull { it.second.photoPath }).toSet()
+        )
     }
 
     fun completeOrder(order: Order, context: Context) = completeOrders(listOf(order), context)

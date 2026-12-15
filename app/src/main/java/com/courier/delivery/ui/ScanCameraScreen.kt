@@ -53,7 +53,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
-private suspend fun awaitCameraProvider(context: Context): ProcessCameraProvider =
+internal suspend fun awaitCameraProvider(context: Context): ProcessCameraProvider =
     suspendCancellableCoroutine { cont ->
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({ cont.resume(future.get()) }, ContextCompat.getMainExecutor(context))

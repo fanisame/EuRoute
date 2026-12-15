@@ -133,6 +133,14 @@ object AddressBook {
         return all(context).filter { digits(it.phone) == d }.maxByOrNull { it.lastUsed }
     }
 
+    /** Forgets every remembered pin (names, phones and addresses stay). */
+    @Synchronized
+    fun clearCoords(context: Context) {
+        val list = all(context)
+        for (i in list.indices) list[i] = list[i].copy(lat = null, lon = null)
+        persist(context, list)
+    }
+
     @Synchronized
     fun findCoords(context: Context, address: String, postal: String): Pair<Double, Double>? {
         val a = norm(address)

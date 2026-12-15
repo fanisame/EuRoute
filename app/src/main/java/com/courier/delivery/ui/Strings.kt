@@ -91,7 +91,9 @@ data class Strings(
     val pasteFound: String,
     val pasteAdd: String,
     val menuScan: String,
-    val scanNothing: String
+    val scanNothing: String,
+    val menuResetPins: String,
+    val pinsReset: String
 )
 
 fun Strings.formatDistance(meters: Float): String = when {
@@ -187,7 +189,9 @@ private val StringsEl = Strings(
     pasteFound = "Βρέθηκαν %d παραγγελίες",
     pasteAdd = "Προσθήκη (%d)",
     menuScan = "Φωτογραφίες ετικετών (OCR)",
-    scanNothing = "Δεν διαβάστηκε διεύθυνση από τις φωτογραφίες"
+    scanNothing = "Δεν διαβάστηκε διεύθυνση από τις φωτογραφίες",
+    menuResetPins = "Καθαρισμός αποθηκευμένων στιγμάτων",
+    pinsReset = "Τα στίγματα καθαρίστηκαν, ξαναβρίσκονται τώρα"
 )
 
 private val StringsEn = Strings(
@@ -277,7 +281,9 @@ private val StringsEn = Strings(
     pasteFound = "%d orders found",
     pasteAdd = "Add (%d)",
     menuScan = "Label photos (OCR)",
-    scanNothing = "No address could be read from the photos"
+    scanNothing = "No address could be read from the photos",
+    menuResetPins = "Clear saved pins",
+    pinsReset = "Pins cleared, finding them again now"
 )
 
 fun stringsFor(lang: Lang): Strings = if (lang == Lang.EN) StringsEn else StringsEl

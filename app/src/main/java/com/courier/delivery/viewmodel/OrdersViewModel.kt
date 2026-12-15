@@ -12,6 +12,7 @@ import androidx.lifecycle.viewModelScope
 import com.courier.delivery.model.Lang
 import com.courier.delivery.model.Order
 import com.courier.delivery.util.AddressBook
+import com.courier.delivery.util.FreshLocation
 import com.courier.delivery.util.GeoSearch
 import com.courier.delivery.util.Grouping
 import com.courier.delivery.util.LocationHelper
@@ -118,14 +119,50 @@ class OrdersViewModel : ViewModel() {
         saveAndUpdate(context)
     }
 
-    /** @return false when no current location is available. */
-    fun optimize(context: Context): Boolean {
-        val location = LocationHelper.getLastKnownLocation(context) ?: return false
-        val optimized = Optimizer.optimize(orders.toList(), location.latitude, location.longitude)
-        orders.clear()
-        orders.addAll(optimized)
+    /**
+     * Sorts the route from a fresh position. Orders without a pin are placed near the other orders of the
+     * same ΤΚ (instead of being thrown to the end of the route). [onResult] gets false when there is no position.
+     */
+    fun optimize(context: Context, onResult: (Boolean) -> Unit) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            val location = FreshLocation.get(appContext)
+            if (location == null) {
+                onResult(false)
+                return@launch
+            }
+            val current = orders.toList()
+            val byPostal = current
+                .filter { it.latitude != null && it.longitude != null && it.postalCode.isNotBlank() }
+                .groupBy { it.postalCode.trim() }
+            val estimated = current.map { o ->
+                if (o.latitude == null || o.longitude == null) {
+                    val group = byPostal[o.postalCode.trim()]
+                    if (group != null) {
+                        o.copy(
+                            latitude = group.map { it.latitude!! }.average(),
+                            longitude = group.map { it.longitude!! }.average()
+                        )
+                    } else o
+                } else o
+            }
+            val optimized = Optimizer.optimize(estimated, location.latitude, location.longitude)
+            val originalById = current.associateBy { it.id }
+            orders.clear()
+            orders.addAll(optimized.map { originalById[it.id] ?: it })
+            saveAndUpdate(appContext)
+            onResult(true)
+        }
+    }
+
+    /** Forgets every remembered pin and finds all the locations again. */
+    fun resetLocations(context: Context) {
+        AddressBook.clearCoords(context)
+        for (i in orders.indices) {
+            orders[i] = orders[i].copy(latitude = null, longitude = null, geoNote = null)
+        }
         saveAndUpdate(context)
-        return true
+        geocodeMissing(context)
     }
 
     /** Adds imported orders (skipping duplicates and respecting the limit). @return how many were added. */
@@ -187,16 +224,18 @@ class OrdersViewModel : ViewModel() {
                     }
 
                     val near = LocationHelper.getLastKnownLocation(appContext)
-                    val candidates = withContext(Dispatchers.IO) {
-                        GeoSearch.candidates(
+                    val result = withContext(Dispatchers.IO) {
+                        GeoSearch.candidatesWithFallback(
                             geoQuery(order.address, order.area, order.postalCode),
                             near?.latitude,
                             near?.longitude
                         )
                     }
+                    val candidates = result.candidates
                     if (candidates.isNotEmpty()) {
                         val best = candidates[0]
-                        val ambiguous = GeoSearch.isAmbiguous(candidates)
+                        // an approximate pin (house number or street dropped) is always flagged for checking
+                        val ambiguous = result.approximate || GeoSearch.isAmbiguous(candidates)
                         val idx = orders.indexOfFirst { it.id == id }
                         if (idx >= 0) {
                             val updated = orders[idx].copy(

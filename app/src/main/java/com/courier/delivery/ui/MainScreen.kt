@@ -218,6 +218,14 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
                                 }
                             )
                             DropdownMenuItem(
+                                text = { Text(s.menuResetPins) },
+                                onClick = {
+                                    menuExpanded = false
+                                    viewModel.resetLocations(context)
+                                    toast(s.pinsReset)
+                                }
+                            )
+                            DropdownMenuItem(
                                 text = { Text(s.menuGeocode) },
                                 onClick = {
                                     menuExpanded = false
@@ -323,7 +331,7 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
             confirmButton = {
                 TextButton(onClick = {
                     showOptimize = false
-                    if (!viewModel.optimize(context)) toast(s.noGps)
+                    viewModel.optimize(context) { ok -> if (!ok) toast(s.noGps) }
                 }) { Text(s.run) }
             },
             dismissButton = {
@@ -1273,7 +1281,7 @@ fun LocationPickerDialog(
 
     LaunchedEffect(query) {
         loading = true
-        val found = withContext(Dispatchers.IO) { GeoSearch.candidates(query, near?.first, near?.second) }
+        val found = withContext(Dispatchers.IO) { GeoSearch.candidatesWithFallback(query, near?.first, near?.second).candidates }
         items = found
         loading = false
         if (autoPickSingle && found.size == 1) onPick(found[0].lat, found[0].lon)

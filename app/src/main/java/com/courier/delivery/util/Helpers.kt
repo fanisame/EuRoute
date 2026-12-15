@@ -252,8 +252,13 @@ object Optimizer {
             curLat = best.latitude!!
             curLon = best.longitude!!
         }
-        optimized.addAll(withoutCoords)
-        return optimized
+        // untangle the nearest-neighbour route; stops with a time window never move
+        val improved = TwoOpt.improve(
+            optimized, currentLat, currentLon,
+            { it.latitude!! }, { it.longitude!! },
+            { !it.timeFrom.isNullOrBlank() || !it.timeTo.isNullOrBlank() }
+        )
+        return improved + withoutCoords
     }
 
     fun updateDistances(orders: List<Order>, currentLat: Double?, currentLon: Double?): List<Order> {

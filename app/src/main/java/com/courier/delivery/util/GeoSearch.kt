@@ -18,6 +18,8 @@ fun geoQuery(address: String, area: String, postal: String): String {
     return listOf(address.trim(), place).filter { it.isNotBlank() }.joinToString(", ") + ", Greece"
 }
 
+data class GeoResult(val candidates: List<GeoCandidate>, val approximate: Boolean)
+
 /**
  * Geocoding that keeps ALL plausible matches (several streets can share a name and a ΤΚ).
  * With a reference position the results are sorted by distance from it.
@@ -66,11 +68,47 @@ object GeoSearch {
                 } else null
                 list.add(GeoCandidate(lat, lon, label, dist, postcode.replace(" ", "")))
             }
-            val byPostal = rankByPostal(list, wanted)
-            if (nearLat != null && nearLon != null) byPostal.sortedBy { it.distanceMeters } else byPostal
+            if (wanted.length == 5) {
+                rankByPostal(list, wanted)
+            } else if (nearLat != null && nearLon != null) {
+                list.sortedBy { it.distanceMeters }
+            } else {
+                list
+            }
         } catch (e: Exception) {
             emptyList()
         }
+    }
+
+    /**
+     * Tries the exact address first and then simpler ones (without ΤΚ, without area, without house number...)
+     * until something is found. A Latin street name (e.g. from a label) is first turned into its Greek name.
+     * Blocking: call it from a background thread. approximate = the house number or street was dropped.
+     */
+    fun candidatesWithFallback(query: String, nearLat: Double?, nearLon: Double?): GeoResult {
+        val (address, area, postal) = GeoQueries.parse(query)
+        var greekAddress: String? = null
+        val street = GeoQueries.streetOnly(address)
+        val hasLatin = street.any { it in 'A'..'Z' || it in 'a'..'z' }
+        val hasGreek = street.any { it in '\u0370'..'\u03FF' }
+        if (hasLatin && !hasGreek) {
+            val number = address.removePrefix(street).trim()
+            val suggestions = try {
+                PhotonHelper.streets(street, postal, nearLat, nearLon)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            val name = suggestions.firstOrNull()?.street
+            if (name != null) greekAddress = (name + " " + number).trim()
+        }
+        var first = true
+        for ((q, approximate) in GeoQueries.buildVariants(address, area, postal, greekAddress)) {
+            if (!first) Thread.sleep(1100)
+            first = false
+            val list = candidates(q, nearLat, nearLon)
+            if (list.isNotEmpty()) return GeoResult(list, approximate)
+        }
+        return GeoResult(emptyList(), false)
     }
 
     /** True when the matches are really different places (more than 400 m apart). */

@@ -46,6 +46,7 @@ import com.courier.delivery.model.OrderType
 import com.courier.delivery.ocr.LabelReader
 import com.courier.delivery.ocr.OcrScanner
 import com.courier.delivery.util.PackagePhotos
+import com.courier.delivery.util.CrashLog
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.courier.delivery.util.*
@@ -398,6 +399,33 @@ fun MainScreen(viewModel: OrdersViewModel = viewModel()) {
                 toast(s.importDone.format(added))
                 showPaste = false
                 viewModel.geocodeMissing(context)
+            }
+        )
+    }
+
+    // ---- Error text saved by the last crash (so it can be copied and sent) ----
+    var crashText by remember { mutableStateOf(CrashLog.read(context)) }
+    crashText?.let { text ->
+        val clipboardManager = LocalClipboardManager.current
+        AlertDialog(
+            onDismissRequest = { },
+            title = { Text(s.crashTitle) },
+            text = {
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    Text(text, style = MaterialTheme.typography.labelSmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(text))
+                    toast(s.crashCopied)
+                }) { Text(s.crashCopy) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    CrashLog.clear(context)
+                    crashText = null
+                }) { Text(s.closeBtn) }
             }
         )
     }
@@ -1082,7 +1110,21 @@ fun AddOrderDialog(
         info = if (info.isBlank()) "$label: " else "$info, $label: "
     }
 
-    AlertDialog(
+    if (showPhotoCamera) {
+        // The form's state lives in this function, so hiding the dialog window keeps everything typed so far.
+        BackHandler { showPhotoCamera = false }
+        Surface(modifier = Modifier.fillMaxSize()) {
+            PackagePhotoScreen(
+                s = s,
+                onPhoto = { path ->
+                    PackagePhotos.delete(photoPath)
+                    photoPath = path
+                    showPhotoCamera = false
+                },
+                onClose = { showPhotoCamera = false }
+            )
+        }
+    } else AlertDialog(
         onDismissRequest = {
             PackagePhotos.delete(photoPath)
             onDismiss()
@@ -1292,25 +1334,6 @@ fun AddOrderDialog(
             }) { Text(s.cancel) }
         }
     )
-
-    if (showPhotoCamera) {
-        Dialog(
-            onDismissRequest = { showPhotoCamera = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-        ) {
-            Surface(modifier = Modifier.fillMaxSize()) {
-                PackagePhotoScreen(
-                    s = s,
-                    onPhoto = { path ->
-                        PackagePhotos.delete(photoPath)
-                        photoPath = path
-                        showPhotoCamera = false
-                    },
-                    onClose = { showPhotoCamera = false }
-                )
-            }
-        }
-    }
 
     if (showPicker) {
         LocationPickerDialog(

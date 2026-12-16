@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.courier.delivery.ui.CourierTheme
 import com.courier.delivery.ui.MainScreen
+import com.courier.delivery.util.CrashLog
 import com.courier.delivery.viewmodel.OrdersViewModel
 
 class MainActivity : ComponentActivity() {
@@ -25,6 +26,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this)
         requestLocationPermissions()
         setContent {
             CourierTheme {

@@ -101,7 +101,10 @@ data class Strings(
     val cameraPermNeeded: String,
     val cameraAllow: String,
     val closeBtn: String,
-    val photoFailed: String
+    val photoFailed: String,
+    val crashTitle: String,
+    val crashCopy: String,
+    val crashCopied: String
 )
 
 fun Strings.formatDistance(meters: Float): String = when {
@@ -207,7 +210,10 @@ private val StringsEl = Strings(
     cameraPermNeeded = "Χρειάζεται άδεια για την κάμερα",
     cameraAllow = "Να επιτραπεί",
     closeBtn = "Κλείσιμο",
-    photoFailed = "Η φωτογραφία δεν αποθηκεύτηκε, ξαναδοκίμασε"
+    photoFailed = "Η φωτογραφία δεν αποθηκεύτηκε, ξαναδοκίμασε",
+    crashTitle = "Η εφαρμογή έκλεισε απρόσμενα την προηγούμενη φορά",
+    crashCopy = "Αντιγραφή κειμένου",
+    crashCopied = "Αντιγράφηκε. Κάνε επικόλληση στη συνομιλία."
 )
 
 private val StringsEn = Strings(
@@ -307,7 +313,10 @@ private val StringsEn = Strings(
     cameraPermNeeded = "Camera permission is needed",
     cameraAllow = "Allow",
     closeBtn = "Close",
-    photoFailed = "The photo was not saved, try again"
+    photoFailed = "The photo was not saved, try again",
+    crashTitle = "The app closed unexpectedly last time",
+    crashCopy = "Copy text",
+    crashCopied = "Copied. Paste it in the chat."
 )
 
 fun stringsFor(lang: Lang): Strings = if (lang == Lang.EN) StringsEn else StringsEl
